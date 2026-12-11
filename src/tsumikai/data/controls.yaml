@@ -1,0 +1,373 @@
+# The approved control catalogue. Each rule maps a threat to one control here; a model invariant can
+# require several controls together.
+# `mitigation` is a temporary risk reduction while the fix is made; `residual` is what the control does not cover.
+# Snippets are templates: $marker is the repository's own convention from .tsumikai/model.yaml,
+# so remediation follows the codebase's existing pattern instead of inventing a new one.
+# `checklist` is the story-refinement form of the control (if you did X, then do Y).
+
+controls:
+  CTL-AUTHN:
+    name: Authenticate every non-public caller
+    cwe: CWE-306
+    stride: [Spoofing]
+    mitigation: >-
+      Take the route out of service (feature flag or gateway deny rule) until it authenticates callers. Rate limiting or an unguessable URL is not a substitute.
+    residual: >-
+      Stolen or leaked credentials still authenticate. Credential lifetime, revocation and MFA are outside what this control shows.
+    convention: authentication
+    enforce: >-
+      Reject the request before any handler logic runs unless the caller presents a verified identity.
+      Identity comes from a validated credential, never from a client-supplied ID field.
+    acceptance:
+      - A request with no credential is rejected with 401 and no data.
+      - A request with an expired or tampered credential is rejected with 401.
+      - A valid credential reaches the handler.
+    checklist:
+      if: you added or changed an endpoint, consumer, or any other entry point
+      then: require a verified identity on it, or get it approved as public in .tsumikai/model.yaml
+    snippets:
+      fastapi: |
+        @router.$method_lower("$path")
+        def $handler(..., user: User = Depends($marker)):
+            ...
+      flask: |
+        @bp.route("$path", methods=["$method"])
+        @$marker
+        def $handler(...):
+            ...
+    test: |
+      @pytest.mark.tsumikai(control="CTL-AUTHN", route="$route")
+      def test_${handler}_rejects_anonymous(client):
+          r = client.$method_lower("$path")          # no credential
+          assert r.status_code == 401
+
+  CTL-AUTHZ:
+    name: Authorise privileged operations
+    cwe: CWE-862
+    stride: [Elevation of privilege]
+    mitigation: >-
+      Disable the operation, or restrict it at the gateway to an operator-only network, until the permission check is in place.
+    residual: >-
+      The check is only as good as the role assignments behind it; over-broad roles are not detected here.
+    convention: authorization
+    enforce: >-
+      Check, server-side and on every call, that the verified identity holds the specific permission
+      this operation needs. Deny by default. Do not rely on the UI hiding the action.
+    acceptance:
+      - A caller with the required role or permission succeeds.
+      - An authenticated caller without it receives 403 and the operation has no effect.
+    checklist:
+      if: you added functionality that changes permissions, configuration, or other users' or tenants' objects
+      then: gate it behind an explicit server-side permission check and prove denial with a test
+    snippets:
+      fastapi: |
+        @router.$method_lower("$path")
+        def $handler(..., user: User = Depends($marker("<permission>"))):
+            ...
+      flask: |
+        @bp.route("$path", methods=["$method"])
+        @$marker("<permission>")
+        def $handler(...):
+            ...
+    test: |
+      @pytest.mark.tsumikai(control="CTL-AUTHZ", route="$route")
+      def test_${handler}_denies_unprivileged_user(client, ordinary_user_token):
+          r = client.$method_lower("$path", headers=auth(ordinary_user_token))
+          assert r.status_code == 403
+          # and assert the operation had no effect
+
+  CTL-TENANT-ISOLATION:
+    name: Enforce tenant scope on every object lookup
+    cwe: CWE-639
+    stride: [Information disclosure]
+    mitigation: >-
+      Disable the affected route (and any other path that issues the same object or link) until isolation is verified. Rate limiting only slows enumeration.
+    residual: >-
+      Paths that reach the same data without this route (background workers, signed links, caches, exports) need their own verification; model them as an invariant.
+    convention: tenant_isolation
+    enforce: >-
+      Derive the tenant from the verified identity and server-side membership, never from the request.
+      Apply that tenant in the data query itself (WHERE tenant_id = ...), not as a comparison after the
+      object was already fetched by ID. Respond to a miss the way the repository already does (404).
+    acceptance:
+      - A member retrieves an object belonging to their own tenant.
+      - A member of a different tenant receives no object data (403/404) for the same object ID.
+      - The test exercises the real route and authorisation path, not a mocked check.
+    checklist:
+      if: you added or changed an endpoint that reads or writes an object by identifier in a multi-tenant service
+      then: scope the lookup by the caller's tenant and add a cross-tenant denial test
+    snippets:
+      fastapi: |
+        @router.$method_lower("$path")
+        def $handler(..., tenant: Tenant = Depends($marker)):
+            obj = repo.get(obj_id, tenant_id=tenant.id)   # scope the query itself
+            if obj is None:
+                raise HTTPException(status_code=404)
+      flask: |
+        @bp.route("$path", methods=["$method"])
+        @$marker
+        def $handler(...):
+            obj = repo.get(obj_id, tenant_id=g.tenant.id)  # scope the query itself
+            if obj is None:
+                abort(404)
+    test: |
+      @pytest.mark.tsumikai(control="CTL-TENANT-ISOLATION", route="$route")
+      def test_${handler}_denies_other_tenant(client, tenant_a_token, tenant_b_token, tenant_b_object):
+          # the owner succeeds, so a blanket denial or a broken fixture cannot pass this test
+          own = client.$method_lower("$path", headers=auth(tenant_b_token))     # tenant B's object ID
+          assert own.status_code < 300
+          r = client.$method_lower("$path", headers=auth(tenant_a_token))       # same object, tenant A
+          assert r.status_code in (403, 404)
+          assert tenant_b_object.marker not in r.text
+
+  CTL-INPUT-VALIDATION:
+    name: Validate input against a schema at the boundary
+    cwe: CWE-20
+    stride: [Tampering]
+    mitigation: >-
+      Reject the request types you cannot yet validate at the edge (size limit, content-type allow-list) until the schema is enforced in the handler.
+    residual: >-
+      Schema validation does not stop a well-formed request that breaks a business rule; that needs its own check and test.
+    convention: input_validation
+    enforce: >-
+      Parse the request body into a typed schema that rejects unknown fields, wrong types and
+      out-of-range values before the handler uses it. Never bind request fields straight onto a model.
+    acceptance:
+      - A malformed or oversized body is rejected with 400/422.
+      - Fields the caller must not control (owner, tenant, role) are ignored or rejected.
+    checklist:
+      if: you added or changed an endpoint that accepts a body, file, or query that changes state
+      then: validate it against a schema and reject fields the caller must not set
+    snippets:
+      fastapi: |
+        class ${handler}_Request(BaseModel):
+            model_config = ConfigDict(extra="forbid")
+            ...
+
+        @router.$method_lower("$path")
+        def $handler(body: ${handler}_Request, ...):
+            ...
+      flask: |
+        @bp.route("$path", methods=["$method"])
+        @$marker(RequestSchema)
+        def $handler(...):
+            ...
+    test: |
+      @pytest.mark.tsumikai(control="CTL-INPUT-VALIDATION", route="$route")
+      def test_${handler}_rejects_unexpected_fields(client, user_token):
+          r = client.$method_lower("$path", json={"tenant_id": "other"}, headers=auth(user_token))
+          assert r.status_code in (400, 422)
+
+  CTL-AUDIT:
+    name: Record security-relevant actions in the audit log
+    cwe: CWE-778
+    stride: [Repudiation]
+    mitigation: >-
+      Turn on request logging at the gateway or load balancer for this route, with the caller identity, until the application emits its own audit event.
+    residual: >-
+      An audit trail supports investigation after the fact; it does not prevent the action. Log integrity and retention are outside this check.
+    convention: audit_logging
+    enforce: >-
+      Write an audit record (who, what, which object, when, outcome) for the operation, through the
+      service's audit facility, so the action cannot later be denied. Do not log secrets or payloads.
+    acceptance:
+      - A successful call produces one audit record naming actor, action and target.
+      - A denied call is recorded as denied.
+    checklist:
+      if: you added a privileged action or a change to sensitive data
+      then: emit an audit event for it through the shared audit facility
+    snippets:
+      fastapi: |
+        def $handler(...):
+            ...
+            $marker(actor=user.id, action="$handler", target=obj_id, outcome="success")
+      flask: |
+        def $handler(...):
+            ...
+            $marker(actor=g.user.id, action="$handler", target=obj_id, outcome="success")
+    test: |
+      @pytest.mark.tsumikai(control="CTL-AUDIT", route="$route")
+      def test_${handler}_is_audited(client, admin_token, audit_sink):
+          client.$method_lower("$path", headers=auth(admin_token))
+          assert audit_sink.last.action == "$handler"
+
+  CTL-RATE-LIMIT:
+    name: Bound resource consumption per caller
+    cwe: CWE-770
+    stride: [Denial of service]
+    mitigation: >-
+      Apply a coarse limit for the route at the gateway or WAF until the application enforces a per-caller limit.
+    residual: >-
+      A per-caller limit does not stop a distributed attack or a single very expensive request; bound the work each request can do as well.
+    convention: rate_limiting
+    enforce: >-
+      Limit how often one caller (identity, or IP for anonymous routes) can invoke the operation, and
+      bound the work a single request can trigger (page size, export size, upload size).
+    acceptance:
+      - Requests beyond the limit receive 429.
+      - A single request cannot trigger unbounded work.
+    checklist:
+      if: you added a public, authentication, or expensive endpoint (export, report, upload, search)
+      then: apply a per-caller rate limit and cap the work per request
+    snippets:
+      fastapi: |
+        @router.$method_lower("$path")
+        @$marker("10/minute")
+        def $handler(request: Request, ...):
+            ...
+      flask: |
+        @bp.route("$path", methods=["$method"])
+        @$marker("10/minute")
+        def $handler(...):
+            ...
+    test: |
+      @pytest.mark.tsumikai(control="CTL-RATE-LIMIT", route="$route")
+      def test_${handler}_is_rate_limited(client, user_token):
+          codes = [client.$method_lower("$path", headers=auth(user_token)).status_code for _ in range(50)]
+          assert 429 in codes
+
+  CTL-DATA-EXPOSURE:
+    name: Sensitive data stores are private unless exposure is approved
+    cwe: CWE-732
+    stride: [Information disclosure]
+    mitigation: >-
+      Re-enable the provider's public-access block on the store now; move anything that must be public to a separate, explicitly approved store.
+    residual: >-
+      Blocking public access does not limit who inside the account can read the data; that is least privilege.
+    enforce: >-
+      A data store is reachable from the public internet only when its asset entry in
+      .tsumikai/model.yaml says `exposure: public`, with an approver. Everything else blocks public access.
+    acceptance:
+      - The effective plan shows no public ACL, policy or endpoint on a store classified private.
+      - Any public store has an approved asset entry.
+    checklist:
+      if: you created or changed a bucket, database, queue or other data store
+      then: classify it as an asset in the model and keep it private unless public exposure is approved
+
+  CTL-NETWORK-EXPOSURE:
+    name: No administrative or data ports open to the internet
+    cwe: CWE-284
+    stride: [Elevation of privilege]
+    mitigation: >-
+      Narrow the rule to known source ranges, or route access through a bastion or VPN, until the port can be closed to the internet.
+    residual: >-
+      A closed port does not protect against a compromised host inside the allowed range.
+    enforce: >-
+      Ingress from 0.0.0.0/0 or ::/0 is limited to the approved public ports in policy.yaml. Admin and
+      database ports are reachable only from named internal ranges, a bastion, or a private link.
+    acceptance:
+      - No security group rule allows the internet to reach an admin or database port.
+    checklist:
+      if: you changed a security group, firewall rule or load balancer listener
+      then: restrict the source to the smallest range that needs it; never open admin or database ports publicly
+
+  CTL-LEAST-PRIVILEGE:
+    name: IAM grants name specific actions on specific resources
+    cwe: CWE-269
+    stride: [Elevation of privilege]
+    mitigation: >-
+      Attach a permissions boundary or deny policy to the identity, and rotate any long-lived credential that holds the broad grant.
+    residual: >-
+      Static policy text does not show effective access once conditions, boundaries and organisation policies apply; confirm with the provider's access analysis.
+    enforce: >-
+      Policies list the exact actions needed on the exact resources. No `*` action on `*` resource, no
+      permission-management actions on `*`, and no role trust open to any principal.
+    acceptance:
+      - No Allow statement combines wildcard actions with wildcard resources.
+      - Role trust policies name specific principals or carry a restricting condition.
+    checklist:
+      if: you added or changed an IAM policy, role or trust relationship
+      then: grant only the specific actions and resources required and name the trusted principal
+
+  CTL-CI-INTEGRITY:
+    name: The pipeline never runs untrusted input with privileges
+    cwe: CWE-829
+    stride: [Tampering, Elevation of privilege]
+    mitigation: >-
+      Disable the workflow, or remove its secrets and write permissions, until it is fixed.
+    residual: >-
+      A pinned action can still be malicious at the pinned commit; pinning fixes what runs, not whether it is trustworthy.
+    enforce: >-
+      Workflows that hold secrets or a write token do not check out or execute code from a pull request,
+      do not interpolate attacker-controlled text into shell, hold only the permissions they need, and
+      pin third-party actions to a commit SHA.
+    acceptance:
+      - No privileged trigger checks out the pull-request head.
+      - Untrusted event fields reach scripts only through environment variables.
+    checklist:
+      if: you changed a CI/CD workflow, its triggers, or its permissions
+      then: keep privileged triggers away from PR code, pass untrusted text via env, and pin actions by SHA
+
+# Fixes for configuration rules: what to change, and what result clears the gate.
+rule_fixes:
+  TF-PUBLIC-STORE:
+    fix: |
+      resource "aws_s3_bucket_public_access_block" "<name>" {
+        bucket                  = aws_s3_bucket.<name>.id
+        block_public_acls       = true
+        block_public_policy     = true
+        ignore_public_acls      = true
+        restrict_public_buckets = true
+      }
+      # and remove any public ACL (acl = "private") or Principal "*" statement
+    clears: >-
+      The store is private in this revision, or its asset in .tsumikai/model.yaml is approved with
+      `exposure: public`.
+  TF-PUBLIC-DB:
+    fix: |
+      publicly_accessible = false   # reach the database through private subnets / a bastion / PrivateLink
+    clears: "publicly_accessible is false, or the asset is approved with `exposure: public`."
+  TF-OPEN-ADMIN-PORT:
+    fix: |
+      ingress {
+        from_port   = <port>
+        to_port     = <port>
+        protocol    = "tcp"
+        cidr_blocks = [var.admin_cidr]   # a named internal range, never 0.0.0.0/0
+      }
+    clears: "No ingress from 0.0.0.0/0 or ::/0 reaches an admin or database port."
+  TF-OPEN-PORT:
+    fix: "Restrict the source range, or add the port to `allowed_public_ports` in .tsumikai/policy.yaml."
+    clears: "The port is restricted or approved in policy."
+  TF-IAM-ADMIN:
+    fix: |
+      statement {
+        actions   = ["s3:GetObject", "s3:PutObject"]          # the specific actions needed
+        resources = ["${aws_s3_bucket.<name>.arn}/*"]         # the specific resources
+      }
+    clears: "No Allow statement grants `*` on `*`."
+  TF-IAM-PRIVESC:
+    fix: "Scope permission-management actions (iam:PassRole, iam:Attach*, iam:Put*) to named role ARNs and add a condition (e.g. iam:PassedToService)."
+    clears: "Permission-management actions no longer apply to Resource \"*\"."
+  TF-IAM-BROAD:
+    fix: "Replace `service:*` on `*` with the specific actions and resource ARNs the workload uses."
+    clears: "Advisory; narrows blast radius."
+  TF-IAM-OPEN-TRUST:
+    fix: |
+      principals {
+        type        = "AWS"
+        identifiers = ["arn:aws:iam::<account-id>:role/<specific-role>"]
+      }
+    clears: "The trust policy names specific principals or carries a restricting condition."
+  GHA-PWN-REQUEST:
+    fix: |
+      # Build and test PR code under `pull_request` (no secrets, read-only token).
+      # Keep `pull_request_target` jobs to labelling/commenting and never check out the PR head in them.
+      on: pull_request
+      permissions:
+        contents: read
+    clears: "No privileged trigger checks out github.event.pull_request.head.*."
+  GHA-SCRIPT-INJECTION:
+    fix: |
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: echo "$TITLE"          # pass untrusted text via env, never inline in the script
+    clears: "No `run:` script interpolates an attacker-controlled event field."
+  GHA-WRITE-ALL:
+    fix: |
+      permissions:
+        contents: read              # then add only the specific scopes a job needs
+    clears: "Advisory; the workflow declares least-privilege permissions."
+  GHA-UNPINNED-ACTION:
+    fix: "uses: owner/action@<full 40-character commit SHA>  # vX.Y.Z"
+    clears: "Advisory; third-party actions are pinned to a commit SHA."

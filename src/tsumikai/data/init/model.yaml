@@ -1,0 +1,61 @@
+# The service model: the facts code cannot tell tsumikai. Owners review this file; protect it with CODEOWNERS.
+version: 1
+
+service:
+  name: my-service
+  owners: ["@my-team"]
+  purpose: "One sentence on what this service does and for whom."
+  exposure: internet            # internet | internal
+  multi_tenant: false           # true => object lookups must be tenant-scoped
+  default_sensitivity: internal # public | internal | confidential | restricted
+
+# What data we hold, where it is reachable, and how sensitive it is.
+assets: []
+#  - id: customer-exports
+#    sensitivity: restricted
+#    tenant_scoped: true
+#    exposure: private           # private | public (public needs approved_by)
+#    routes: ["/exports*"]       # glob on path, or "GET /exports/*"
+#    resources: ["aws_s3_bucket.exports"]
+
+routes:
+  privileged: []                # e.g. ["/admin/*"]
+  expensive: []                 # e.g. ["POST /exports"]
+  public: []                    # approved unauthenticated routes
+#    - route: "GET /health"
+#      approved_by: "@appsec"
+#      reason: "liveness probe, returns no data"
+
+# How THIS codebase implements each control. Decorators, FastAPI dependencies or functions called in the handler.
+# strict: true means "this marker is our required convention". A handler without it is a convention breach
+# (red by default, see gate.convention_breach in policy.yaml) unless a passing bound test verifies the control.
+conventions:
+  authentication:   {markers: [], strict: false}   # e.g. [get_current_user, login_required]
+  authorization:    {markers: []}                  # e.g. [require_role, require_permission]
+  tenant_isolation: {markers: []}                  # e.g. [tenant_scope]
+  audit_logging:    {markers: []}                  # e.g. [audit_log]
+  rate_limiting:    {markers: []}                  # e.g. [limiter.limit]
+  input_validation: {markers: []}                  # e.g. [validate_body]
+
+# Controls enforced outside this repository. Owner-confirmed, dated, and re-reviewed.
+assumptions: []
+#  - id: gateway-authn
+#    control: CTL-AUTHN
+#    scope: ["*"]
+#    statement: "The API gateway rejects requests without a valid JWT before they reach this service."
+#    confirmed_by: "@platform-team"
+#    review_by: 2027-06-30
+
+# Business rules that span several components. Each required control needs a passing test bound to the
+# invariant itself (pytest: element="invariant:INV-ID"; other languages: `tsumikai: verifies CTL-X on
+# invariant:INV-ID`). A change to any route or file in applies_to re-opens an unverified invariant.
+invariants: []
+#  - id: INV-TENANT-001
+#    statement: "An export belongs to exactly one tenant through creation, processing and download."
+#    applies_to: ["/exports*", "app/worker.py"]   # route globs (start with / or METHOD /) and file globs
+#    required_controls: [CTL-TENANT-ISOLATION]
+#    severity: critical
+#    owner: "@exports-team"
+
+scope:
+  ignore: []                    # paths owners assert are out of scope, e.g. ["docs/**", "frontend/**"]

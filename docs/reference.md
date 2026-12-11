@@ -1,0 +1,225 @@
+# Reference
+
+Commands, exit codes, configuration, threat rules and the JSON output.
+
+[← Documentation index](README.md)
+
+- [Commands](#commands)
+- [Exit codes](#exit-codes)
+- [Configuration](#configuration)
+- [Threat rules](#threat-rules)
+- [Statuses](#statuses)
+- [JSON output](#json-output)
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| [`tsumikai check`](#tsumikai-check) | Threat-model a change, or the whole repository, and decide. |
+| `tsumikai impact [--format json]` | What a change affects: routes added, edited and removed, routes reached through changed functions (with the function names), invariants whose flow changed, and how many of the applicable controls are proven, observed or outstanding. Needs a base. |
+| `tsumikai doctor [--repo DIR]` | Readiness check: git history, comparison target, `.tsumikai/` validity, what can and cannot be analysed, which required control tests are bound. Exits 1 if it finds a problem. Never gates. |
+| `tsumikai explain <TSM-ID>` | One threat: why it was raised, the evidence considered, the bound tests, and what clears it. A unique prefix of the ID is enough. |
+| `tsumikai coverage` | Files analysed and not analysed, each element's controls with their status, categories ruled out and why, and every bound test. |
+| `tsumikai validate [--repo DIR]` | Check the `.tsumikai/` files in the working tree. Exits 1 if there are errors. |
+| `tsumikai controls [ID]` | List the control catalogue, or show one control. |
+| `tsumikai story [--control ID]…` | Print security acceptance criteria for story refinement. |
+| `tsumikai baseline [--repo DIR] [--junit FILE]…` | Write `.tsumikai/baseline.yaml` from today's open threats. |
+| `tsumikai init [--repo DIR]` | Scaffold `.tsumikai/`. Keeps files that exist. |
+| `tsumikai hypothesize [--out FILE] [--model ID]` | Optional. Ask Claude for scenarios the rules may have missed. Sends excerpts of changed files to the Claude API. |
+
+`explain`, `coverage` and `impact` take the same scope and evidence flags as `check`. With no base given
+or detected, `explain` and `coverage` review the whole repository.
+
+### `tsumikai check`
+
+**What to compare**
+
+| Flag | Meaning |
+|---|---|
+| `--repo DIR` | Repository to evaluate. Default: the current directory. |
+| `--base REF` | Git ref of the target. The merge base with it is used. Default: detected from the CI environment, or `TSUMIKAI_BASE`. |
+| `--base-dir DIR` | A directory snapshot to compare against. No git needed. |
+| `--full` | Review the whole repository. Everything not in the baseline counts as new. |
+| `--head REF` | Git ref to evaluate. Default: the working tree (tracked files only). |
+| `--revision LABEL` | Revision to bind the decision to. Default: git `HEAD`. |
+| `--environment NAME` | Target environment for a deployment gate. Applies only exceptions valid for it. |
+
+**Evidence**
+
+| Flag | Meaning |
+|---|---|
+| `--junit FILE` | JUnit XML from this revision's test run. Repeatable. |
+| `--tf-plan FILE` | Output of `terraform show -json`: the effective configuration. |
+| `--base-tf-plan FILE` | The same for the base revision, to compare plan with plan. |
+| `--findings FILE` | SARIF from an external scanner. Repeatable. |
+| `--hypotheses FILE` | JSON list of proposed scenarios. |
+| `--reviewed-by ID` | A designated reviewer approved this change, as attested by the pipeline. Clears coverage gaps and hypotheses only. |
+| `--inputs-approved-by ID` | A code owner approved this revision's `.tsumikai/` edits, as verified by the pipeline. Used only with policy `inputs_from: head-if-codeowners`. |
+
+**Output**
+
+| Flag | Meaning |
+|---|---|
+| `--format console\|markdown\|json` | What to print. Default: `console`. |
+| `--report FILE` | Write the markdown report. |
+| `--json FILE` | Write the full decision. |
+| `--advisory` | Do not enforce: exit 0 for any completed decision. The report still shows the real verdict. A run error still exits 3. |
+
+When `GITHUB_STEP_SUMMARY` and `GITHUB_OUTPUT` are set, the report and the outputs `execution`,
+`verdict` and `tm_update_needed` are written to them.
+
+## Exit codes
+
+| Code | `check` | Other commands |
+|---|---|---|
+| `0` | Green, or any completed decision with `--advisory`, or amber when policy sets `amber_blocks: false`. | Success. |
+| `1` | Red. | `validate`: errors found. `explain`, `controls`: no such ID. |
+| `2` | Amber. | — |
+| `3` | No verdict: the run could not establish a trustworthy decision. Also a usage error. | `explain`, `coverage`, `hypothesize`: the run failed. |
+
+## Configuration
+
+Four files in `.tsumikai/`, all read from the target branch during a change review
+([why](model.md#a-change-cannot-approve-itself)). An unknown key or an invalid value makes `check` exit 3
+rather than fall back to a default.
+
+### `model.yaml`
+
+| Key | Type | Meaning |
+|---|---|---|
+| `service.name` | string | Used in threat IDs. Changing it changes every ID. |
+| `service.owners` | list | The first is the default owner of baseline entries. |
+| `service.exposure` | `internet` \| `internal` | `internal` lowers every route's severity by one step. Default: `internet`. |
+| `service.multi_tenant` | bool | `true` turns on the tenant-isolation rule. |
+| `service.default_sensitivity` | `public` \| `internal` \| `confidential` \| `restricted` | For routes not mapped to an asset. |
+| `assets[]` | list | `id`, `sensitivity`, `tenant_scoped`, `exposure` (`private` \| `public`, public needs `approved_by`), `routes` (globs), `resources` (Terraform addresses). |
+| `routes.privileged` | globs | Operations that need a permission check. `"/admin/*"` or `"DELETE /users/*"`. |
+| `routes.expensive` | globs | Operations that need rate limiting. |
+| `routes.public[]` | list | `route`, `approved_by`, `reason`. Without `approved_by` the route must still authenticate. |
+| `conventions.<name>` | map | `markers` (names recognised as the control), `strict` (bool), `example` (snippet shown in remediation). Names: `authentication`, `authorization`, `tenant_isolation`, `audit_logging`, `rate_limiting`, `input_validation`. |
+| `assumptions[]` | list | `id`, `control`, `scope` (route globs), `statement`, `confirmed_by`, `review_by` (date). |
+| `invariants[]` | list | `id`, `statement`, `applies_to`, `required_controls`, `severity`, `owner`. See [Invariants](model.md#invariants). |
+| `scope.ignore` | globs | Paths owners assert are out of scope. |
+
+### `policy.yaml`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `gate.block_at` | `high` | Confirmed new, worsened or reopened risk at or above this severity is red. |
+| `gate.review_at` | `high` | Unresolved risk at or above this severity is amber. |
+| `gate.amber_blocks` | `true` | Amber exits 2. `false` makes amber exit 0. |
+| `gate.existing_debt` | `advisory` | `advisory` \| `baseline-only` \| `gate`. See [the model guide](model.md#keep-four-different-records-distinct). |
+| `gate.convention_breach` | `block` | `block` \| `review`. A strict marker is absent and nothing verifies the control. |
+| `gate.coverage_gaps` | `review` | `review` \| `advisory`. Whether a changed file tsumikai cannot analyse is amber. |
+| `gate.inputs_from` | `base` | `base` \| `head-if-codeowners`. |
+| `gate.reopen_on_change` | `true` | An existing open threat re-enters the gate when its handler, or code it calls, changes. |
+| `mandatory_controls` | `CTL-TENANT-ISOLATION`, `CTL-AUTHZ`, `CTL-DATA-EXPOSURE` | Controls that need a passing bound test. |
+| `allowed_public_ports` | `[80, 443]` | Ports that may be open to the internet. |
+| `debt_due_days` | critical 7, high 30, medium 90, low 180 | Due dates written by `tsumikai baseline`. |
+| `evidence.require_revision` | `false` | `true` refuses JUnit files that do not name their revision. |
+| `external_findings.trusted` | `[]` | `"tool/rule"` globs whose findings may block without triage. |
+
+### `exceptions.yaml`
+
+```yaml
+exceptions:
+  - fingerprint: TSM-1A2B3C4D5E6F     # the threat ID
+    reason: "…"
+    owner: "@team"
+    approved_by: "@appsec"
+    expires: 2027-01-31
+    environments: [staging]            # optional; default: all
+    compensating_control: "…"          # optional
+```
+
+An entry missing `approved_by`, `owner`, `reason` or `expires`, past its expiry, or for another
+environment is not applied, and the report says why.
+
+### `baseline.yaml`
+
+Written by `tsumikai baseline`. Each entry under `debt` has `fingerprint`, `title`, `severity`, `owner`
+and `due`.
+
+## Threat rules
+
+### Routes
+
+| Rule | STRIDE | Control | Raised when |
+|---|---|---|---|
+| `TM-S-AUTHN` | Spoofing | `CTL-AUTHN` | Every route, unless the model approves it as public. |
+| `TM-T-INPUT` | Tampering | `CTL-INPUT-VALIDATION` | The method is POST, PUT or PATCH. A typed request model counts as the control. Severity is capped at medium. |
+| `TM-R-AUDIT` | Repudiation | `CTL-AUDIT` | The route is privileged, or it changes confidential or restricted data. Capped at medium. |
+| `TM-I-TENANT` | Information disclosure | `CTL-TENANT-ISOLATION` | The service is multi-tenant and the route's asset is tenant-scoped, or, with no asset mapped, the route takes an object reference. |
+| `TM-D-RATE` | Denial of service | `CTL-RATE-LIMIT` | The route is public, declared expensive, or an authentication endpoint on an internet-facing service. Capped at medium. |
+| `TM-E-AUTHZ` | Elevation of privilege | `CTL-AUTHZ` | The model declares the route privileged, or its path looks administrative (`admin`, `internal`, `manage`, …). |
+
+For each route the report lists every category, either as a threat or with the reason it was ruled out.
+
+### Other elements
+
+| Rule | Raised when |
+|---|---|
+| `TM-INVARIANT/<control>` | A model invariant has no passing test bound to it for that control. |
+| `SHARED-CONTROL-CHANGED` | The implementation of a function the model names as a control marker changed, and routes that rely on it lack a passing bound test. |
+| `TF-PUBLIC-STORE` | A storage bucket or container allows public access, or its public-access safeguard is off. |
+| `TF-PUBLIC-DB` | A database is publicly accessible or accepts connections from any address. |
+| `TF-OPEN-ADMIN-PORT` | An administrative or database port is open to the internet. |
+| `TF-OPEN-PORT` | A port outside `allowed_public_ports` is open to the internet. |
+| `TF-IAM-ADMIN` | A grant of every action on every resource, or an owner-level role. |
+| `TF-IAM-PRIVESC` | A grant that lets its holder escalate privileges. |
+| `TF-IAM-BROAD` | A service-wide wildcard grant on every resource. |
+| `TF-IAM-OPEN-TRUST` | A role any principal can assume, with no condition. |
+| `GHA-PWN-REQUEST` | A privileged workflow trigger checks out and runs pull-request code. |
+| `GHA-SCRIPT-INJECTION` | Untrusted event text is interpolated into a shell step. |
+| `GHA-WRITE-ALL` | The workflow token has write-all permissions. |
+| `GHA-UNPINNED-ACTION` | A third-party action is referenced by a mutable tag. |
+| `HYP-…` | A hypothesis supplied with `--hypotheses`. |
+
+Scanner findings from `--findings` appear as `EXT-<tool>-<rule>`. Severity comes from the SARIF
+`security-severity` score where present, otherwise from the result level.
+
+Rules that did not fire are not proof of absence.
+
+## Statuses
+
+**Threat ID.** `TSM-` plus 12 hex digits, derived from the service name, the element and the rule. It is
+stable across runs and line moves.
+
+| Field | Values |
+|---|---|
+| `status` | `verified` (passing bound test) · `implemented` (seen in code or owner-confirmed) · `unverified` (seen, but a test is required) · `not_evidenced` · `hypothesis` · `finding` · `missing` (prohibited configuration) · `convention_breach` · `failed` |
+| `confidence` | `confirmed` · `unresolved` · `hypothesis` |
+| `change` | `new` · `worsened` · `reopened` · `existing` |
+| `disposition` | `block` (red) · `review` (amber) · `advisory` (below thresholds) · `debt` · `accepted` (exception) · `mitigated` |
+
+Only `new`, `worsened` and `reopened` threats can gate, unless policy `existing_debt` says otherwise.
+
+## JSON output
+
+Written by `--json FILE` or `--format json`. `schema_version` is `2`.
+
+| Field | Contents |
+|---|---|
+| `execution` | `complete` or `error`. |
+| `verdict` | `green`, `amber`, `red`; `null` on error. |
+| `enforcement`, `exit_code` | `enforcing` or `advisory`, and the code the process returned. |
+| `error` | On error only: the reason. |
+| `service`, `revision`, `base`, `environment`, `date` | What was evaluated. |
+| `policy` | `source`, `sha256` (digest of the policy text), `gate`, `mandatory_controls`. |
+| `inputs` | `read_from`, and `proposed_not_applied`: `.tsumikai/` files the change edits. |
+| `evidence_inputs` | The JUnit, plan, SARIF and hypotheses files and attestations supplied. |
+| `gate_items[]` | Each reason for amber or red: `level` (`block` or `review`), `fingerprint`, `control`, `rule`, `element`, `title`, `reason`, `clears`. |
+| `impact` | For a change review: `files_changed`, `routes_added`, `routes_changed_directly`, `routes_affected_indirectly` (each with `via`, the changed functions it reaches), `routes_removed`, `other_elements_changed`, `invariants_affected`, and the `controls_*` counts. `null` in a full review. |
+| `capabilities[]` | What was recognised in the whole repository: `component`, `state` (`supported`, `partial`, `inventory_only`, `unsupported`, `unknown`, `excluded`), `reason`. |
+| `contract` | When an OpenAPI document is present: `correlated`, `undocumented` and `unimplemented` operations. |
+| `model_diff[]` | Elements added, changed, removed or in scope, with their facts and evidence states. |
+| `stride` | Per element, each STRIDE category: applicable or not, and why. |
+| `coverage` | Changed files by class (`analysed`, `no-impact`, `ignored`, `delegated`, `gate-config`) and `gaps`. |
+| `bindings[]` | Each bound test: `control`, `target`, `test`, `where`, `outcome`, `added_in_this_change`. |
+| `threats[]` | Every threat with status, confidence, change, disposition, evidence, exception and remediation. |
+| `exception_problems[]` | Exceptions that were not applied, and why. |
+| `ctm` | `tm_update_needed` and the checklist items the change triggered. |
+| `notes[]` | Everything else a reader should know: stale files, unmatched bindings, input warnings. |
+
+On error the object holds only `tool`, `schema_version`, `execution`, `verdict`, `error`, `enforcement`
+and `exit_code`.

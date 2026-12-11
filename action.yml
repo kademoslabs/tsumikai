@@ -1,0 +1,68 @@
+name: tsumikai threat-model gate
+description: Continuous threat-model check for a pull request or deployment (green / amber / red).
+inputs:
+  base:
+    description: Git ref to compare against (the merge base is used). Default, detected from the pull request.
+    required: false
+  junit:
+    description: JUnit XML produced by this revision's test run.
+    required: false
+  tf-plan:
+    description: Output of `terraform show -json` for the effective configuration.
+    required: false
+  findings:
+    description: SARIF file from an external scanner, bound to this revision.
+    required: false
+  environment:
+    description: Target environment (deployment gate).
+    required: false
+  reviewed-by:
+    description: Identity of a designated reviewer who approved the change, if your workflow establishes one.
+    required: false
+  inputs-approved-by:
+    description: >-
+      Identity of the code owner whose approval of this revision's .tsumikai/ edits your workflow has
+      verified with the Git host. Only used with policy inputs_from, head-if-codeowners.
+    required: false
+  advisory:
+    description: >-
+      'true' to report without enforcing. A completed green, amber or red decision exits 0 and the
+      report still shows the real verdict. A run error still fails the step.
+    default: "false"
+outputs:
+  execution:
+    description: complete | error. On error there is no verdict and the step fails, in advisory mode too.
+    value: ${{ steps.check.outputs.execution }}
+  verdict:
+    description: green | amber | red, or error when the run could not establish a decision.
+    value: ${{ steps.check.outputs.verdict }}
+  tm_update_needed:
+    description: "'true' when the change adds elements the service model does not describe."
+    value: ${{ steps.check.outputs.tm_update_needed }}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python3 -m pip install --quiet "${{ github.action_path }}"
+    - id: check
+      shell: bash
+      env:
+        TSUMIKAI_BASE: ${{ inputs.base }}
+        TSUMIKAI_JUNIT: ${{ inputs.junit }}
+        TSUMIKAI_PLAN: ${{ inputs.tf-plan }}
+        TSUMIKAI_FINDINGS: ${{ inputs.findings }}
+        TSUMIKAI_ENV: ${{ inputs.environment }}
+        TSUMIKAI_ADVISORY: ${{ inputs.advisory }}
+        TSUMIKAI_REVIEWED_BY: ${{ inputs.reviewed-by }}
+        TSUMIKAI_INPUTS_APPROVED_BY: ${{ inputs.inputs-approved-by }}
+      run: |
+        args=(check --json tsumikai-decision.json --report tsumikai-report.md)
+        [ -n "$TSUMIKAI_BASE" ] && args+=(--base "$TSUMIKAI_BASE")
+        [ -n "$TSUMIKAI_JUNIT" ] && args+=(--junit "$TSUMIKAI_JUNIT")
+        [ -n "$TSUMIKAI_PLAN" ] && args+=(--tf-plan "$TSUMIKAI_PLAN")
+        [ -n "$TSUMIKAI_FINDINGS" ] && args+=(--findings "$TSUMIKAI_FINDINGS")
+        [ -n "$TSUMIKAI_ENV" ] && args+=(--environment "$TSUMIKAI_ENV")
+        [ -n "$TSUMIKAI_REVIEWED_BY" ] && args+=(--reviewed-by "$TSUMIKAI_REVIEWED_BY")
+        [ -n "$TSUMIKAI_INPUTS_APPROVED_BY" ] && args+=(--inputs-approved-by "$TSUMIKAI_INPUTS_APPROVED_BY")
+        [ "$TSUMIKAI_ADVISORY" = "true" ] && args+=(--advisory)
+        tsumikai "${args[@]}"
