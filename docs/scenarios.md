@@ -1,0 +1,94 @@
+# Acceptance scenarios and where each is covered
+
+**For:** maintainers. [← Documentation index](README.md)
+
+These are the 38 scenarios proposed in the product review, checked against the implementation. "Test"
+names a function in `tests/test_gate.py`. Where tsumikai behaves differently from the proposal, or does
+not cover the case, the row says so.
+
+Status: **Covered** (a test asserts it) · **Differs** (covered, with a deliberate difference) ·
+**Partial** · **Not covered**.
+
+## Evidence and precedence
+
+| ID | Scenario | Expected | Status | Test or note |
+|---|---|---|---|---|
+| E01 | All required cases pass for the exact route and revision | Green | Covered | `test_new_route_with_control_and_passing_test_is_green` |
+| E02 | The only passing test covers metadata; the change adds download | Amber | Covered | `test_new_route_without_tenant_evidence_is_amber_not_red`. A binding earns credit for its own route only. |
+| E03 | A mandatory test is skipped, deleted or not collected | Amber | Covered | `test_skipped_test_is_not_evidence`, `test_unmatched_binding_is_reported_with_the_expected_id` |
+| E04 | One required parameter fails, a sibling passes | Red | Covered | `test_junit_matching_rule`, `test_failing_verification_test_is_red` |
+| E05 | A fixture fails before the control assertion | Amber | Covered | `test_fixture_error_is_unverified_not_a_failed_control` |
+| E06 | XML is stale, from another repository, or from an untrusted producer | Amber | Partial | Stale revision: `test_junit_from_another_revision_is_not_evidence`. Repository and producer identity are not verifiable from JUnit XML and are not checked. |
+| E07 | Two XML cases share a short name | Amber | Covered | `test_junit_matching_rule` (outcome `ambiguous`; the report lists the colliding IDs) |
+| E08 | SARIF for this revision makes a context-dependent claim | Amber | Covered | `test_scanner_finding_needs_triage_and_blocks_only_when_policy_trusts_the_rule` |
+| E09 | An AI hypothesis is the only reason for review | Amber | Covered | `test_hypotheses_can_ask_for_review_but_never_fail` |
+| E10 | A required test fails and another obligation lacks evidence | Red, both shown | Covered | `test_a_confirmed_failure_and_a_missing_obligation_are_both_reported_under_red` |
+| E11 | A retry failed a mandatory assertion, a later retry passed | Red | Partial | `test_junit_matching_rule`: `flakyFailure` / `rerunFailure` elements count as failed. A runner that records only the final attempt gives tsumikai nothing to see. |
+| E12 | Only an expected failure, or an unexpected pass under xfail | Amber | Partial | `test_expected_failure_marker_earns_no_credit`. Read from the pytest source; other languages rely on the runner reporting the case as skipped. |
+| E13 | A required matrix shard is absent | Amber | Partial | Bound tests in the missing shard are `not run`, so required controls go amber. There is no list of required producers, so a shard with no bound tests is not missed. |
+| E14 | A mandatory assertion fails in advisory mode | Red in the report | Covered | `test_advisory_reports_the_real_verdict_but_does_not_enforce` |
+
+## Governance and continuous review
+
+| ID | Scenario | Expected | Status | Test or note |
+|---|---|---|---|---|
+| G01 | A feature adds a prohibited configuration and lists it in its own baseline | Red | Covered | Inputs come from the base revision and "existing" is computed by analysing base, so a baseline entry cannot hide a new threat. `test_public_access_to_private_store_is_red`, `test_exception_proposed_by_the_same_change_is_not_applied` |
+| G02 | A new model exclusion would hide an unresolved check | Amber | Covered | `test_model_edits_in_a_change_do_not_scope_out_its_own_files` |
+| G03 | An unapproved exception accompanies a confirmed high risk | Red | Covered | `test_exception_proposed_by_the_same_change_is_not_applied` |
+| G04 | An approved, in-scope, unexpired exception | Green, shown | Covered | `test_exception_merged_to_base_is_green_visible_and_expires` |
+| G05 | The exception applies in staging only; production has the risk | Red | Covered | Same test (`environment="prod"`) |
+| G06 | A relied-on assumption expires | Amber | Differs | `test_expired_assumption_stops_counting_as_evidence`. It stops counting everywhere, and the report names it. In a change review it holds only new or changed routes; untouched routes show it as debt, and a `--full` review gates it. |
+| G07 | Prior debt with identical exposure, outside the change | Green, visible | Covered | `test_existing_debt_does_not_block_unrelated_changes`. With `existing_debt: baseline-only` it must also be in the reviewed baseline: `test_existing_debt_can_be_required_to_be_in_the_reviewed_baseline` |
+| G08 | An existing route loses assurance because a shared dependency changed | Amber | Covered | `test_shared_control_change_needs_proof_on_every_route_that_uses_it`, `test_change_in_a_called_function_marks_the_route_changed_and_reopens_its_gap` |
+| G09 | The same route now has a failing mandatory assertion | Red | Covered | `test_failing_verification_test_is_red` (an unchanged route) |
+| G10 | A baseline edit whose only evidence of review is a CODEOWNERS pattern | Amber | Differs | `test_head_inputs_are_honoured_only_when_base_policy_and_codeowners_allow_it`. The edit is not applied and a note asks for `--inputs-approved-by`; the colour is then whatever the unedited inputs give. |
+| G11 | An accepted high risk remains after its exception expires | Red | Covered | `test_exception_merged_to_base_is_green_visible_and_expires` |
+| G12 | An approved equivalent implementation satisfies the control | Green | Covered | `test_a_passing_test_verifies_the_control_even_when_the_strict_marker_is_absent`. Equivalence is shown by a passing bound test or by listing the marker under the convention. |
+
+## Scope, execution and deployment
+
+| ID | Scenario | Expected | Status | Test or note |
+|---|---|---|---|---|
+| S01 | An editorial-only change | Green, explained | Covered | `test_docs_only_change_is_green_with_explicit_classification` |
+| S02 | A shared service changes with no route diff and callers cannot be resolved | Amber | Partial | Resolved callers (Python, by import, three calls deep) are reopened and listed by `tsumikai impact`: `test_impact_separates_direct_edits_from_routes_reached_through_changed_code`. A flow listed in an invariant is reopened: `test_invariant_change_in_an_unrouted_component_needs_its_end_to_end_test`. Callers reached through method calls, or in non-Python stacks, are not detected. |
+| S03 | A router is mounted twice and one mount lacks evidence | Amber | Covered | `test_router_mounted_twice_yields_both_effective_routes`. Each effective route is its own element and needs its own evidence. Python only. |
+| S04 | A material plan field is unknown until apply | Amber | Covered | `test_unresolvable_terraform_value_is_a_gap_until_the_plan_is_supplied`; plan `after_unknown` values are treated the same way |
+| S05 | A plan violates a prohibited setting | Red | Covered | `test_prohibited_cloud_configuration_is_red`. The public-access-block finding states that the safeguard is off, not that objects are readable. |
+| S06 | A deployment requests a different artefact from the one reviewed | Amber | Not covered | tsumikai has no artefact identity. Enforce in the deployment system. |
+| S07 | Trusted policy cannot be loaded | Error | Covered | `test_untrustworthy_gate_inputs_give_no_verdict` |
+| S08 | The comparison base cannot be resolved | Error | Covered | `test_unresolvable_base_is_an_error_not_a_colour_even_in_advisory` |
+| S09 | The final required job sees a skipped or cancelled evaluator | Error | Not covered | A pipeline property. `docs/ci.md` says how to keep the gate job from being skipped; nothing in tsumikai can observe its own absence. |
+| S10 | A required scanner timed out; other evidence is usable | Amber | Differs | A SARIF file the pipeline names but cannot supply is exit 3: `test_missing_scanner_input_and_usage_errors_are_errors`. There is no list of required scanners, so a scanner that is simply not passed is not missed. |
+| S11 | Approvals concern an older candidate | Amber | Not covered | Approvals are attested by the pipeline (`--reviewed-by`, `--inputs-approved-by`); tsumikai does not query the Git host. |
+| S12 | Two mandatory controls, one with adequate evidence | Amber | Covered | Each control is its own gate item. `test_marker_without_passing_test_is_amber_for_mandatory_control`, `test_a_confirmed_failure_and_a_missing_obligation_are_both_reported_under_red` |
+
+## Added since: parsed is not understood
+
+| Scenario | Expected | Test |
+|---|---|---|
+| A change adds or edits files of a framework tsumikai does not extract (Django, gRPC, GraphQL…) | Amber, framework named; stays listed as unsupported on later runs | `test_django_files_are_a_visible_gap_not_a_silent_pass`, `test_unsupported_frameworks_in_pattern_languages_are_flagged` |
+| OpenAPI and code disagree | Reported both ways; contract-only operations need proof | `test_openapi_is_reconciled_with_code_not_trusted` |
+| Many findings share one root cause | One summary line; every item kept | `test_many_findings_with_one_root_cause_are_one_line` |
+| New files are not staged | Reported as not evaluated | `test_doctor_and_untracked_files` |
+
+## Added since: control composition
+
+| Scenario | Expected | Test |
+|---|---|---|
+| One alternative of an `any_of` has its own passing test | Requirement met | `test_one_alternative_with_its_own_passing_test_meets_an_any_of` |
+| An alternative is met but a control beside it in the `all_of` is not | Amber for the missing control only | `test_a_met_alternative_never_hides_a_missing_member_of_the_all_of` |
+| No alternative is proven | Amber, alternatives listed | `test_an_any_of_with_no_proven_alternative_is_amber_and_lists_them` |
+| One alternative fails while another passes | Red | `test_a_failing_alternative_is_not_outvoted_by_a_passing_one` |
+| Nested groups; the original list form | Same meaning and the same threat IDs as before | `test_nested_groups_and_the_list_form_keep_their_meaning` |
+| A malformed group, or an unknown control | Input error, no verdict | `test_malformed_compositions_are_input_errors` |
+| A repository defines its own controls | Validated and listed | `test_model_defined_controls_are_validated_and_listed` |
+
+## Not in these scenarios, and not built
+
+- Data-flow graphs and trust boundaries derived from code (`tsumikai graph`).
+- Evidence provenance beyond the revision: repository, workflow and run identity, signed attestations.
+- Several required controls per rule, and OWASP ASVS mappings.
+- Monorepo support with one model per service.
+- Ticketing integrations.
+- A measured false-green / false-red rate on a labelled set of historical changes. The tests above show
+  the gate does what it specifies; they do not show how accurate its rules are on real code.

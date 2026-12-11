@@ -1,0 +1,510 @@
+"""tsumikai command line.
+
+Exit codes of `check`: 0 green, 1 red, 2 amber, 3 no verdict (the run could not establish a
+trustworthy decision). --advisory turns a completed green/amber/red decision into exit 0; it never
+hides exit 3, and the report and JSON always carry the real verdict."""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+import yaml
+
+from . import __version__, engine, report, validate
+from .config import DATA, DIR
+from .engine import RunError
+from .trees import DirTree, GitTree, git, is_git
+
+EXIT = {"green": 0, "red": 1, "amber": 2}
+EXIT_ERROR = 3
+
+
+def _trees(a, default_full: bool = False):
+    repo = os.path.abspath(a.repo)
+    if not os.path.isdir(repo):
+        raise RunError(f"--repo {a.repo} is not a directory")
+    head = GitTree(repo, a.head) if a.head else DirTree(repo)
+    sha = a.revision or ""
+    if not sha and is_git(repo):
+        try:
+            sha = git(repo, "rev-parse", a.head or "HEAD").decode().strip()
+            if not a.head and git(repo, "status", "--porcelain", "--untracked-files=no").strip():
+                sha += "+uncommitted"
+        except subprocess.CalledProcessError:
+            sha = ""
+    if a.full:
+        return head, None, sha
+    if a.base_dir:
+        if not os.path.isdir(a.base_dir):
+            raise RunError(f"--base-dir {a.base_dir} is not a directory")
+        return head, DirTree(a.base_dir), sha
+    ref, source = (a.base, "--base") if a.base else detect_base(os.environ)
+    if not ref:
+        if default_full:
+            return head, None, sha
+        raise RunError("could not tell what to compare against. Pass --base <ref>, --base-dir <dir> or "
+                       "--full, or set TSUMIKAI_BASE."
+                       + (" CircleCI does not tell a job its pull request's target branch: set TSUMIKAI_BASE "
+                          "to the default branch, for example origin/main." if os.environ.get("CIRCLECI") else ""))
+    if not a.base:
+        print(f"tsumikai: comparing against {ref} (from {source})", file=sys.stderr)
+    try:
+        # the merge base, so unrelated changes on the target branch are not attributed to this change
+        mb = git(repo, "merge-base", ref, a.head or "HEAD").decode().strip()
+    except (subprocess.CalledProcessError, OSError) as e:
+        raise RunError(f"the comparison base `{ref}` (from {source}) could not be resolved in this checkout. "
+                       "Fetch the target branch with enough history (a shallow clone has no merge base); an "
+                       "unresolved base is not an empty diff.") from e
+    return head, GitTree(repo, mb), sha
+
+
+def detect_base(env) -> tuple:
+    """The change's target, from whichever CI system is running. Works anywhere via TSUMIKAI_BASE."""
+    branch = lambda b: "origin/" + b.removeprefix("refs/heads/")  # noqa: E731
+    for var, conv in (
+            ("TSUMIKAI_BASE", str),
+            ("CI_MERGE_REQUEST_DIFF_BASE_SHA", str),             # GitLab
+            ("CI_MERGE_REQUEST_TARGET_BRANCH_NAME", branch),     # GitLab
+            ("GITHUB_BASE_REF", branch),                         # GitHub Actions
+            ("SYSTEM_PULLREQUEST_TARGETBRANCH", branch),         # Azure Pipelines
+            ("BITBUCKET_PR_DESTINATION_BRANCH", branch),         # Bitbucket Pipelines
+            ("CHANGE_TARGET", branch),                           # Jenkins multibranch
+            ("BUILDKITE_PULL_REQUEST_BASE_BRANCH", branch),      # Buildkite
+            ("DRONE_TARGET_BRANCH", branch),                     # Drone
+            ("CI_COMMIT_TARGET_BRANCH", branch),                 # Woodpecker
+    ):
+        if env.get(var):
+            return conv(env[var]), var
+    return None, None
+
+
+def _run(a, default_full: bool = False):
+    head, base, sha = _trees(a, default_full)
+    today = dt.date.fromisoformat(a.today) if getattr(a, "today", None) else dt.date.today()
+    g = lambda name: getattr(a, name, None)  # noqa: E731
+    cfg = engine.load_config(head, base, today, g("environment"), g("inputs_approved_by"))
+    errors, warnings = validate.check(cfg)
+    if errors:
+        raise RunError(f"the gate inputs read from the {cfg.inputs_source} are invalid, so no decision can be "
+                       "trusted: " + "; ".join(validate.fmt(errors)) + ". Run `tsumikai validate`.")
+    r = engine.run(head, base, cfg, head_sha=sha, junit_paths=g("junit"), plan_path=g("tf_plan"),
+                   base_plan_path=g("base_tf_plan"), sarif_paths=g("findings"), hypotheses_path=g("hypotheses"),
+                   reviewed_by=g("reviewed_by"))
+    r["notes"] += [f"Input warning: {w}" for w in validate.fmt(warnings)]
+    skipped = _untracked(head)
+    if skipped:
+        r["notes"].append(f"{len(skipped)} untracked file(s) were not evaluated ({', '.join(skipped[:5])}"
+                          + ("…" if len(skipped) > 5 else "") + "). Stage them with `git add` to include them.")
+    return r, cfg
+
+
+def _untracked(head) -> list:
+    """Untracked source files in a working tree: on disk, but not part of what was evaluated."""
+    if not hasattr(head, "untracked"):
+        return []
+    return [p for p in head.untracked() if p.startswith(DIR + "/") or engine.kind_of(p)]
+
+
+def _publish(a, r: dict, md: str) -> None:
+    if a.report:
+        open(a.report, "w").write(md)
+    if a.json:
+        open(a.json, "w").write(json.dumps(r, indent=2, default=str))
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(md)
+    if os.environ.get("GITHUB_OUTPUT"):
+        open(os.environ["GITHUB_OUTPUT"], "a").write(
+            f"execution={r['execution']}\nverdict={r['verdict'] or 'error'}\n"
+            f"tm_update_needed={str(bool((r.get('ctm') or {}).get('tm_update_needed'))).lower()}\n")
+
+
+def cmd_check(a) -> int:
+    enforcement = "advisory" if a.advisory else "enforcing"
+    try:
+        r, cfg = _run(a)
+    except Exception as e:  # noqa: BLE001  any failure to evaluate is "no verdict", never a colour
+        reason = str(e) if isinstance(e, RunError) else f"internal error: {type(e).__name__}: {e}"
+        r = {"tool": "tsumikai", "schema_version": 2, "execution": "error", "verdict": None, "error": reason,
+             "enforcement": enforcement, "exit_code": EXIT_ERROR}
+        md = report.error(reason)
+        _publish(a, r, md)
+        print(json.dumps(r, indent=2) if a.format == "json" else md if a.format == "markdown"
+              else f"⚙ ERROR — no verdict\n  {reason}", file=sys.stdout if a.format != "console" else sys.stderr)
+        return EXIT_ERROR
+    code = EXIT[r["verdict"]]
+    if a.advisory or (r["verdict"] == "amber" and not cfg.policy["gate"]["amber_blocks"]):
+        code = 0
+    r["enforcement"], r["exit_code"] = enforcement, code
+    md = report.markdown(r)
+    _publish(a, r, md)
+    print(md if a.format == "markdown" else json.dumps(r, indent=2, default=str) if a.format == "json"
+          else report.console(r))
+    return code
+
+
+def cmd_validate(a) -> int:
+    """Check the .tsumikai/ files in the working tree: YAML, keys, values, references, dates."""
+    head = DirTree(os.path.abspath(a.repo))
+    today = dt.date.fromisoformat(a.today) if a.today else dt.date.today()
+    if not any(p.startswith(DIR + "/") for p in head.files()):
+        print(f"no {DIR}/ directory in {a.repo} (in a git repository only tracked files are read). "
+              "Run `tsumikai init`.")
+        return 1
+    try:
+        cfg = engine.load_config(head, None, today, None)
+        errors, warnings = validate.check(cfg)
+        r = engine.run(head, None, cfg)
+    except RunError as e:
+        print(f"error: {e}")
+        return 1
+    known = {t["fingerprint"] for t in r["threats"]}
+    for e in cfg.exceptions:
+        if e.get("fingerprint") and validate.FP.match(str(e["fingerprint"])) and e["fingerprint"] not in known:
+            warnings.append((f"{DIR}/exceptions.yaml", e["fingerprint"], "matches no threat in this revision (stale?)"))
+    for d in cfg.baseline_raw:
+        if isinstance(d, dict) and d.get("fingerprint") in cfg.baseline and d["fingerprint"] not in known:
+            warnings.append((f"{DIR}/baseline.yaml", d["fingerprint"], "matches no threat in this revision (fixed? regenerate the baseline)"))
+    ids = {m["id"] for m in r["model_diff"]}
+    for b in r["bindings"]:
+        if b["control"] not in cfg.catalog["controls"]:
+            errors.append((b["where"], b["test"], f"bound to `{b['control']}`, which is not a control in the catalogue"))
+        if b["target"] not in ids:
+            warnings.append((b["where"], b["test"], f"bound to `{b['target']}`, which is not an element tsumikai extracted"))
+    for line in validate.fmt(errors):
+        print(f"error:   {line}")
+    for line in validate.fmt(warnings):
+        print(f"warning: {line}")
+    print(f"{len(errors)} error(s), {len(warnings)} warning(s). "
+          + ("`tsumikai check` will refuse to give a verdict until the errors are fixed." if errors else "Inputs are usable."))
+    return 1 if errors else 0
+
+
+def cmd_explain(a) -> int:
+    """Why one threat was raised, what evidence was accepted or rejected, and the smallest thing that clears it."""
+    try:
+        r, _ = _run(a, default_full=True)
+    except RunError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    hits = [t for t in r["threats"] if t["fingerprint"].lower().startswith(a.id.lower())]
+    if len(hits) != 1:
+        print(f"{'no' if not hits else 'more than one'} threat matches `{a.id}` at this revision. Open threats:")
+        for t in r["threats"]:
+            if t["disposition"] != "mitigated":
+                print(f"  {t['fingerprint']}  {t['disposition']:9} {t['title']}")
+        return 1
+    print(report.explain(hits[0], r))
+    return 0
+
+
+def cmd_coverage(a) -> int:
+    """What was analysed, which controls have which evidence, and what tsumikai could not see."""
+    try:
+        r, _ = _run(a, default_full=True)
+    except RunError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    print(report.coverage(r))
+    return 0
+
+
+def cmd_impact(a) -> int:
+    """What the change affects: routes edited, routes reached through changed code, and control evidence."""
+    try:
+        r, _ = _run(a)
+    except RunError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    print(json.dumps(r["impact"], indent=2) if a.format == "json" else report.impact(r))
+    return 0
+
+
+def cmd_doctor(a) -> int:
+    """Is this repository ready for tsumikai, and what will it not see? Never gates; exits 1 on a problem."""
+    repo = os.path.abspath(a.repo)
+    problems = 0
+
+    def line(state, text):
+        nonlocal problems
+        problems += state == "FAIL"
+        print(f"  [{state:4}] {text}")
+
+    print(f"tsumikai {__version__} on Python {sys.version.split()[0]}\n\nRepository: {repo}")
+    if not os.path.isdir(repo):
+        line("FAIL", "not a directory")
+        return 1
+    if is_git(repo):
+        line("ok", "git repository")
+        try:
+            shallow = git(repo, "rev-parse", "--is-shallow-repository").decode().strip() == "true"
+        except (subprocess.CalledProcessError, OSError):
+            shallow = False
+        line("FAIL" if shallow else "ok", "shallow clone: the merge base may be unreachable; fetch full history"
+             if shallow else "full history available")
+        ref, source = detect_base(os.environ)
+        line("ok" if ref else "warn", f"comparison target: {ref} (from {source})" if ref else
+             "no comparison target detected here; pass --base, or set TSUMIKAI_BASE (CI systems set their own)")
+    else:
+        line("warn", "not a git repository: use --full or --base-dir; change reviews need git")
+    head = DirTree(repo)
+    skipped = _untracked(head)
+    if skipped:
+        line("warn", f"{len(skipped)} untracked source file(s) will not be evaluated: {', '.join(skipped[:5])}")
+
+    print("\nGate inputs")
+    if not any(p.startswith(DIR + "/") for p in head.files()):
+        line("FAIL", f"no tracked {DIR}/ directory: run `tsumikai init`, fill in model.yaml, and `git add {DIR}`")
+    try:
+        cfg = engine.load_config(head, None, dt.date.today(), None)
+        errors, warnings = validate.check(cfg)
+        for e in validate.fmt(errors):
+            line("FAIL", e)
+        for w in validate.fmt(warnings):
+            line("warn", w)
+        if cfg.has_model and not errors:
+            line("ok", f"{DIR}/ is valid ({len(warnings)} warning(s))")
+        r = engine.run(head, None, cfg) if not errors else None
+    except RunError as e:
+        line("FAIL", str(e))
+        r = None
+    if r is None:
+        return 1
+
+    print("\nWhat tsumikai can analyse here")
+    for c in r["capabilities"] or [{"component": "nothing", "state": "unknown", "reason": "no routes, Terraform or workflows recognised"}]:
+        state = {"supported": "ok", "excluded": "ok", "partial": "warn", "inventory_only": "warn"}.get(c["state"], "FAIL")
+        line(state, f"{c['component']}: {report.CAP[c['state']]}. {c['reason']}")
+
+    print("\nEvidence")
+    need = sorted({(t["control_id"], t["element_id"]) for t in r["threats"]
+                   if (t["control_id"] in cfg.mandatory and t["element_id"].startswith("route:"))
+                   or t["element_id"].startswith("invariant:")})
+    bound = {(b["control"], b["target"]) for b in r["bindings"]}
+    alts = {(t["control_id"], t["element_id"]): t["alternatives"] for t in r["threats"] if t["alternatives"]}
+    missing = [(c, e) for c, e in need if not any((x, e) in bound for x in alts.get((c, e), [c]))]
+    line("ok" if not missing else "warn", f"{len(need) - len(missing)} of {len(need)} required control tests are bound"
+         + ("" if not missing else "; no test bound for: " + ", ".join(f"{c} on {e.split(':', 1)[1]}" for c, e in missing[:5])
+            + ("…" if len(missing) > 5 else "")))
+    if not cfg.policy["evidence"]["require_revision"]:
+        line("warn", "policy does not require JUnit files to name their revision (evidence.require_revision)")
+    print(f"\n{problems} problem(s). [FAIL] under 'can analyse' means changes to those files will be amber until "
+          "reviewed, not silently passed.")
+    return 1 if problems else 0
+
+
+def _catalogue(repo: str) -> dict:
+    """The built-in catalogue plus the controls this repository's model defines (working tree copy)."""
+    path = os.path.join(repo, DIR, "model.yaml")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        text = None
+    try:
+        return engine.Config(text, None, None, None, dt.date.today()).catalog["controls"]
+    except yaml.YAMLError:
+        return engine.Config(None, None, None, None, dt.date.today()).catalog["controls"]
+
+
+def cmd_controls(a) -> int:
+    cat = _catalogue(a.repo)
+    if not a.id:
+        for cid, c in cat.items():
+            print(f"{cid:22} {c.get('cwe', ''):8} {c['name']}" + (f"  (defined in {DIR}/model.yaml)" if c.get("custom") else ""))
+        return 0
+    c = cat.get(a.id.upper())
+    if not c:
+        print(f"`{a.id}` is not a control. Run `tsumikai controls` for the list.")
+        return 1
+    how = (f"Defined in {DIR}/model.yaml. Counts only through a passing test bound to it on an invariant"
+           if c.get("custom") else
+           f"Recognised in code by the `{c.get('convention', 'n/a')}` convention in {DIR}/model.yaml")
+    print(f"{a.id.upper()}  {c['name']}\n  STRIDE: {', '.join(c.get('stride') or []) or 'n/a'}   Weakness: {c.get('cwe', 'n/a')}"
+          f"\n  {how}\n"
+          f"\nThe control must\n  {c['enforce']}\n\nAcceptance criteria")
+    for acc in c["acceptance"]:
+        print(f"  - {acc}")
+    if c.get("checklist"):
+        print(f"\nWhen it applies\n  If {c['checklist']['if']}, then {c['checklist']['then']}.")
+    print(f"\nTemporary mitigation\n  {c.get('mitigation', 'n/a')}\n\nResidual risk\n  {c.get('residual', 'n/a')}")
+    if c.get("test"):
+        print("\nVerification test (template)\n" + "\n".join("  " + ln for ln in c["test"].rstrip().splitlines()))
+    return 0
+
+
+def cmd_hypothesize(a) -> int:
+    """Ask Claude for scenarios the rules may have missed. Sends excerpts of changed files to the API."""
+    from . import ai
+    try:
+        r, _ = _run(a)
+    except RunError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    head, _, _ = _trees(a)
+    hyp = ai.generate(r, head, model=a.model)
+    ai.write(a.out, hyp)
+    print(f"wrote {a.out}: {len(hyp)} hypothesis(es). Pass it to `tsumikai check --hypotheses {a.out}`.")
+    return 0
+
+
+def cmd_init(a) -> int:
+    dest = os.path.join(a.repo, DIR)
+    os.makedirs(dest, exist_ok=True)
+    for name in sorted(os.listdir(DATA / "init")):
+        target = os.path.join(dest, name)
+        if os.path.exists(target):
+            print(f"kept    {target}")
+        else:
+            shutil.copy(DATA / "init" / name, target)
+            print(f"created {target}")
+    print(f"\nNext: have the service owners fill in {DIR}/model.yaml, add `/{DIR}/ @security-owners` to "
+          "CODEOWNERS, then run `tsumikai check --full`.")
+    return 0
+
+
+def cmd_story(a) -> int:
+    """Story refinement: turn the catalogue into security acceptance criteria before code exists."""
+    cat = yaml.safe_load((DATA / "controls.yaml").read_text())["controls"]
+    print("## Security acceptance criteria (continuous threat modelling)\n")
+    print("Tick what this story does. Each ticked line becomes an acceptance criterion; tsumikai checks it at PR time.\n")
+    for cid, c in cat.items():
+        if a.control and cid not in a.control:
+            continue
+        print(f"- [ ] **If** {c['checklist']['if']}, **then** {c['checklist']['then']}. _({cid})_")
+        for acc in c["acceptance"]:
+            print(f"    - {acc}")
+    print("\nAlso ask: does this story change who can call us, what sensitive data we hold, or where a trust "
+          f"boundary sits? If yes, update `{DIR}/model.yaml` in the same PR.")
+    return 0
+
+
+def cmd_baseline(a) -> int:
+    """Record today's open threats as owned, dated debt so the gate can focus on what changes."""
+    head = DirTree(os.path.abspath(a.repo))
+    today = dt.date.fromisoformat(a.today) if a.today else dt.date.today()
+    cfg = engine.load_config(head, None, today, None)
+    cfg.baseline = {}
+    r = engine.run(head, None, cfg, junit_paths=a.junit)
+    owner = (cfg.service.get("owners") or ["unassigned"])[0]
+    debt = [{"fingerprint": t["fingerprint"], "title": t["title"], "severity": t["severity"], "owner": owner,
+             "due": str(today + dt.timedelta(days=cfg.policy["debt_due_days"][t["severity"]]))}
+            for t in r["threats"] if t["disposition"] in ("block", "review", "advisory")]
+    path = os.path.join(a.repo, DIR, "baseline.yaml")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write("# Existing threat-model debt. Each item has an owner and a due date; new changes are gated\n"
+                "# against this baseline. Regenerate with `tsumikai baseline` after fixing items.\n")
+        yaml.safe_dump({"generated": str(today), "debt": debt}, f, sort_keys=False)
+    print(f"wrote {path}: {len(debt)} item(s)" + ("" if a.junit else
+          " (no --junit given: controls that need a passing test were recorded as open)"))
+    print("Review every entry, then merge the file to the target branch in its own change: the gate reads the "
+          "baseline from the base revision.")
+    return 0
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):  # argparse exits 2 by default, which would read as amber
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_ERROR, f"{self.prog}: error: {message}\n")
+
+
+def _scope_args(c) -> None:
+    c.add_argument("--repo", default=".")
+    c.add_argument("--base", help="git ref to compare against (the merge base is used). Default: detected "
+                   "from the CI environment, or TSUMIKAI_BASE")
+    c.add_argument("--base-dir", help="directory snapshot to compare against (no git needed)")
+    c.add_argument("--full", action="store_true", help="review the whole repository; everything not in baseline.yaml counts as new")
+    c.add_argument("--head", help="git ref to evaluate (default: the working tree)")
+    c.add_argument("--revision", help="revision label to bind the decision to (default: git HEAD)")
+    c.add_argument("--environment", help="target environment for a deployment gate (binds exceptions)")
+    c.add_argument("--junit", action="append", help="JUnit XML from this revision's test run (repeatable)")
+    c.add_argument("--tf-plan", help="`terraform show -json` output: the effective configuration")
+    c.add_argument("--base-tf-plan", help="the same for the base revision, when comparing plan to plan")
+    c.add_argument("--findings", action="append", help="SARIF from an external scanner (repeatable)")
+    c.add_argument("--hypotheses", help="JSON list of proposed (e.g. AI-generated) threat scenarios")
+    c.add_argument("--reviewed-by", help="identity of a designated reviewer who approved this change, as "
+                   "attested by the pipeline; clears coverage gaps and hypotheses only")
+    c.add_argument("--inputs-approved-by", help="identity of the code owner whose approval of this revision's "
+                   ".tsumikai/ edits the pipeline has verified; only used with policy inputs_from: head-if-codeowners")
+    c.add_argument("--today", help=argparse.SUPPRESS)
+
+
+def main(argv=None) -> int:
+    ap = _Parser(prog="tsumikai", description="Continuous threat-model gate for CI/CD.")
+    ap.add_argument("--version", action="version", version=__version__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    c = sub.add_parser("check", help="threat-model a change and decide green / amber / red",
+                       epilog="exit codes: 0 green, 1 red, 2 amber, 3 no verdict (run error)")
+    _scope_args(c)
+    c.add_argument("--report", help="write the markdown report here")
+    c.add_argument("--json", help="write the machine-readable decision here")
+    c.add_argument("--format", choices=["console", "markdown", "json"], default="console")
+    c.add_argument("--advisory", action="store_true", help="do not enforce: exit 0 for any completed decision "
+                   "(the report still says amber or red; a run error still exits 3)")
+    c.set_defaults(fn=cmd_check)
+
+    v = sub.add_parser("validate", help="check the .tsumikai/ files: keys, values, references, dates")
+    v.add_argument("--repo", default=".")
+    v.add_argument("--today", help=argparse.SUPPRESS)
+    v.set_defaults(fn=cmd_validate)
+
+    x = sub.add_parser("explain", help="explain one threat: why it was raised and what clears it")
+    x.add_argument("id", help="threat ID, e.g. TSM-1a2b3c4d5e6f (a unique prefix is enough)")
+    _scope_args(x)
+    x.set_defaults(fn=cmd_explain)
+
+    g = sub.add_parser("coverage", help="show what was analysed, control evidence per element, and gaps")
+    _scope_args(g)
+    g.set_defaults(fn=cmd_coverage)
+
+    m = sub.add_parser("impact", help="show what a change affects: routes edited, routes reached through "
+                       "changed code, invariants, and the state of each control's evidence")
+    _scope_args(m)
+    m.add_argument("--format", choices=["console", "json"], default="console")
+    m.set_defaults(fn=cmd_impact)
+
+    d = sub.add_parser("doctor", help="check that a repository is ready and show what tsumikai cannot analyse in it")
+    d.add_argument("--repo", default=".")
+    d.set_defaults(fn=cmd_doctor)
+
+    k = sub.add_parser("controls", help="list the control catalogue, or show one control")
+    k.add_argument("id", nargs="?", help="control ID, e.g. CTL-TENANT-ISOLATION")
+    k.add_argument("--repo", default=".", help="repository whose model may define its own controls")
+    k.set_defaults(fn=cmd_controls)
+
+    h = sub.add_parser("hypothesize", help="optional: ask Claude for threat scenarios the rules may have "
+                       "missed (sends excerpts of changed files to the Claude API)")
+    for flag in ("--repo", "--base", "--base-dir", "--head", "--revision", "--today"):
+        h.add_argument(flag, default="." if flag == "--repo" else None)
+    h.add_argument("--full", action="store_true")
+    h.add_argument("--out", default="tsumikai-hypotheses.json")
+    h.add_argument("--model", default="claude-opus-5-5")
+    h.set_defaults(fn=cmd_hypothesize)
+
+    i = sub.add_parser("init", help="scaffold .tsumikai/ (model, policy, exceptions)")
+    i.add_argument("--repo", default=".")
+    i.set_defaults(fn=cmd_init)
+
+    s = sub.add_parser("story", help="print security acceptance criteria for story refinement")
+    s.add_argument("--control", action="append", help="limit to these control IDs")
+    s.set_defaults(fn=cmd_story)
+
+    b = sub.add_parser("baseline", help="record existing open threats as owned, dated debt")
+    b.add_argument("--repo", default=".")
+    b.add_argument("--junit", action="append", help="JUnit XML from this revision's test run. Without it, "
+                   "controls that need a passing test are recorded as debt even where the test exists")
+    b.add_argument("--today", help=argparse.SUPPRESS)
+    b.set_defaults(fn=cmd_baseline)
+
+    a = ap.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

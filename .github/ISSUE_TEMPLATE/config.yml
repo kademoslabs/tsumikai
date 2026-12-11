@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/kademoslabs/tsumikai/security/advisories/new
+    about: Report privately. This includes any way to obtain a green result that should not be green.
+  - name: Documentation
+    url: https://github.com/kademoslabs/tsumikai/tree/main/docs
+    about: Guides for reading a decision, writing a control test, and wiring a pipeline.

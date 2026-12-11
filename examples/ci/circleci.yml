@@ -1,0 +1,58 @@
+# CircleCI. Copy into the service repository as .circleci/config.yml (or merge the job into yours) and
+# require the `threat-model` status on the default branch in your Git host's branch rules.
+#
+# Notes:
+#   - CircleCI does not tell a job which branch a pull request targets, so TSUMIKAI_BASE names it.
+#     tsumikai compares against the merge base with that branch. Use the real target for release branches.
+#   - Neither the test step nor the gate step fails the job on its own: results are stored first, and the
+#     last step fails the job for the gate (1 red, 2 amber, 3 no verdict) and then for the tests.
+#   - The gate policy is read from the target branch, never from the change under review.
+#   - Pin the tsumikai version. Do not restore test results from a cache.
+version: 2.1
+
+jobs:
+  threat-model:
+    docker:
+      - image: cimg/python:3.12
+    environment:
+      TSUMIKAI_BASE: origin/main
+    steps:
+      - checkout
+      - run:
+          name: Fetch the target branch
+          command: git fetch origin main
+      - run:
+          name: Install
+          command: python -m pip install -r requirements.txt "tsumikai==<version>"
+      - run:
+          name: Tests
+          command: |
+            mkdir -p test-results
+            tests=0; python -m pytest --junitxml=test-results/junit.xml || tests=$?
+            echo "export TESTS_EXIT=$tests" >> "$BASH_ENV"
+      - run:
+          name: Threat model
+          command: |
+            gate=0
+            tsumikai check --junit test-results/junit.xml \
+              --report tsumikai-report.md --json tsumikai-decision.json || gate=$?
+            echo "export GATE_EXIT=$gate" >> "$BASH_ENV"
+      - store_test_results:
+          path: test-results
+      - store_artifacts:
+          path: tsumikai-report.md
+      - store_artifacts:
+          path: tsumikai-decision.json
+      - run:
+          name: Enforce the decision, then the tests
+          command: |
+            if [ "$GATE_EXIT" -ne 0 ]; then exit "$GATE_EXIT"; fi
+            exit "$TESTS_EXIT"
+
+workflows:
+  pull-request:
+    jobs:
+      - threat-model:
+          filters:
+            branches:
+              ignore: main      # on main itself there is nothing to compare; see docs/ci.md for scheduled reviews

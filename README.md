@@ -1,0 +1,313 @@
+# tsumikai
+
+[![CircleCI](https://dl.circleci.com/status-badge/img/gh/kademoslabs/tsumikai/tree/main.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/kademoslabs/tsumikai/tree/main)
+[![License](https://img.shields.io/github/license/kademoslabs/tsumikai)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
+[![Threat model: STRIDE](https://img.shields.io/badge/threat%20model-STRIDE-informational)](docs/reference.md#threat-rules)
+[![Runs in any CI](https://img.shields.io/badge/runs%20in-any%20CI-success)](docs/ci.md)
+[![Contributions welcome](https://img.shields.io/badge/contributions-welcome-brightgreen)](CONTRIBUTING.md)
+
+**Continuous threat modelling for every pull request.**
+
+tsumikai finds the security-relevant changes in your code and infrastructure, applies STRIDE, checks each
+required control against the implementation and the test evidence, and says what must change before you
+merge. It is a command-line program, so it runs locally and in any CI/CD system.
+
+On every change it answers five things:
+
+1. What changed in the security architecture?
+2. Which threats did that introduce or worsen?
+3. Which controls are now required?
+4. What evidence shows those controls work?
+5. What exactly must the developer do about what is outstanding?
+
+```text
+🟡 AMBER — review required  (exports-api @ 0bcfba3)
+  🟡 Cross-tenant access via GET /exports/{export_id}/download [critical, new]
+       why:    mandatory control lacks passing evidence for this revision
+       clears: A test bound with `@pytest.mark.tsumikai(control="CTL-TENANT-ISOLATION",
+               route="GET /exports/{export_id}/download")` passes in the JUnit evidence for this revision.
+  impact: 2 file(s) changed; routes: 1 added, 0 changed, 1 affected through code they call;
+          controls: 4 apply, 1 proven, 1 outstanding
+```
+
+That change edited a shared data-access function and added one route. No existing route file was
+touched, yet tsumikai reports the existing route that reaches the edited function, and the one control
+still unproven.
+
+One principle sits behind every rule: **the gate only claims what its evidence supports.** A confirmed
+problem can fail a build. Missing evidence asks for review. Nothing it cannot read is silently passed.
+
+## Contents
+
+- [What it does](#what-it-does)
+- [What the result means](#what-the-result-means)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Use it in CI](#use-it-in-ci)
+- [Commands](#commands)
+- [Configuration](#configuration)
+- [What it reads](#what-it-reads)
+- [Three rules worth knowing](#three-rules-worth-knowing)
+- [Documentation](#documentation)
+- [Limits](#limits)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
+
+## What it does
+
+| Question | What tsumikai does |
+|---|---|
+| **1. What are we working on?** | Extracts routes, cloud resources and pipeline workflows from the target branch and from your change, and diffs them. Files it cannot analyse are listed as coverage gaps. |
+| **2. What can go wrong?** | Applies STRIDE rules to each element. For every category it records a threat, or the reason it was ruled out. |
+| **3. What are we going to do about it?** | Maps each threat to a control and gives the fix, a route in your repository that already applies it, a temporary mitigation, acceptance criteria and a test to write. |
+| **4. Did we do a good job?** | Checks the evidence for each control, applies approved exceptions, compares with the target branch and evaluates policy. |
+
+It follows Autodesk's Continuous Threat Modeling across delivery:
+
+| Stage | Command |
+|---|---|
+| Story refinement | `tsumikai story` prints security acceptance criteria as "if you did X, then do Y". |
+| Pull request | `tsumikai check` gates the change and flags a `potential-tm-update` when the model needs updating. |
+| Deployment | `tsumikai check --environment prod --tf-plan plan.json` judges the effective configuration. |
+| After release | `tsumikai check --full` on a schedule surfaces expired exceptions and assumptions, and overdue debt. |
+
+## What the result means
+
+| Result | Exit code | Meaning | Example |
+|---|---|---|---|
+| 🟢 **Green** | `0` | Every changed file is classified, no new or worsened threat is above policy, and required controls have a passing test on this revision. Accepted risks are shown. | The export endpoint is tenant-scoped and its cross-tenant test passes. |
+| 🟡 **Amber** | `2` | Evidence is missing, or a person needs to decide. | A new route takes an object ID in a multi-tenant service and nothing shows the lookup is tenant-scoped. |
+| 🔴 **Red** | `1` | A control demonstrably fails, or a prohibited configuration is present. | The cross-tenant test fails. A bucket the model classifies as private is made public. |
+| ⚙️ **Error** | `3` | The run could not reach a trustworthy decision. There is no colour. | The target branch was not fetched. A setting in `policy.yaml` is misspelt. |
+
+Things to know:
+
+- **Only what the change affects can hold it.** Problems that already exist on the target branch are
+  listed as debt. They re-enter the gate when a change removes their control, makes a test fail, or
+  touches the code involved.
+- **`--advisory` reports without enforcing.** A completed decision exits 0 and the report still says
+  amber or red. A run error still exits 3.
+- **Every item says what clears it.** `tsumikai explain TSM-…` gives the full reasoning for one threat.
+- **One root cause is one line.** When several routes lack the same control for the same reason, the
+  summary groups them; every item keeps its own ID in the detail.
+- **Parsed is not the same as understood.** A file that uses a framework tsumikai does not extract
+  (Django, gRPC, GraphQL and others) is reported as a coverage gap, and the report lists what it could
+  and could not analyse in the repository.
+
+More: [Reading and clearing a decision](docs/decisions.md).
+
+## Install
+
+Requires Python 3.10 or later. Change reviews need git.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+python -m pip install "git+https://github.com/kademoslabs/tsumikai.git"
+tsumikai --version
+```
+
+In a pipeline, pin a tag or commit: `…/tsumikai.git@<tag-or-commit>`. To try the bundled example, clone
+the repository instead and run `python -m pip install .` inside it.
+
+## Quick start
+
+**1. See it work on the bundled example**
+
+```bash
+cd tsumikai
+tsumikai check --repo examples/exports-api --full \
+  --junit examples/exports-api/evidence/junit.xml          # green
+tsumikai check --repo examples/exports-api --full           # amber: three controls lost their test evidence
+```
+
+**2. Onboard your own service**
+
+```bash
+cd ../your-service
+tsumikai init                                  # scaffold .tsumikai/
+# edit .tsumikai/model.yaml with the service owner
+git add .tsumikai && tsumikai validate         # check what you wrote
+tsumikai doctor                                # is the repository ready, and what will not be analysed?
+
+python -m pytest --junitxml=junit.xml
+tsumikai check --full --junit junit.xml --advisory    # see where you stand
+tsumikai baseline --junit junit.xml                   # record what stays open as owned, dated debt
+```
+
+Merge `.tsumikai/` to your default branch in its own reviewed change.
+
+**3. Review a change**
+
+```bash
+git fetch origin main && git add -A
+python -m pytest --junitxml=junit.xml
+tsumikai check --base origin/main --junit junit.xml
+```
+
+**4. Clear an amber result** by binding a test to the control and the route:
+
+```python
+@pytest.mark.tsumikai(control="CTL-TENANT-ISOLATION", route="GET /exports/{export_id}/download")
+def test_download_respects_tenant(client, tenant_a_headers, tenant_b_headers, export_b):
+    own = client.get(f"/exports/{export_b.id}/download", headers=tenant_b_headers)
+    assert own.status_code == 200                      # the owner succeeds
+    denied = client.get(f"/exports/{export_b.id}/download", headers=tenant_a_headers)
+    assert denied.status_code == 404                   # another tenant is denied
+```
+
+In other languages, a comment above the test does the same:
+`// tsumikai: verifies CTL-TENANT-ISOLATION on GET /exports/{id}/download`.
+
+Full walkthrough: [First run and service onboarding](docs/getting-started.md).
+
+## Use it in CI
+
+tsumikai detects the target branch on GitLab CI, GitHub Actions, Azure Pipelines, Bitbucket Pipelines,
+Jenkins, Buildkite, Drone and Woodpecker. Anywhere else, including CircleCI, set `TSUMIKAI_BASE`.
+
+```sh
+git fetch origin main
+tests=0; pytest --junitxml=junit.xml || tests=$?
+gate=0; tsumikai check --junit junit.xml --report tsumikai-report.md || gate=$?
+if [ "$gate" -ne 0 ]; then exit "$gate"; fi
+exit "$tests"
+```
+
+Ready-to-copy configurations: [CircleCI](examples/ci/circleci.yml) and
+[GitHub Actions](examples/ci/github-actions.yml), which uses the composite action in
+[`action.yml`](action.yml). Start in advisory mode (`--advisory`) and switch to enforcing once the team
+trusts the decisions.
+
+Recipes for each CI system, the deployment gate and scheduled reviews:
+[CI and deployment runbook](docs/ci.md).
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `tsumikai check` | Threat-model a change, or the whole repository with `--full`, and decide. |
+| `tsumikai impact` | What a change affects: routes edited, routes reached through changed code, invariants, and the state of each control's evidence. |
+| `tsumikai explain TSM-…` | One threat: why it was raised, the evidence considered, and what clears it. |
+| `tsumikai coverage` | What was analysed and how well, each control's evidence status, and what could not be seen. |
+| `tsumikai doctor` | Check a repository is ready, and list the frameworks and files tsumikai cannot analyse in it. |
+| `tsumikai validate` | Check the `.tsumikai/` files for unknown keys, invalid values and bad references. |
+| `tsumikai controls [ID]` | List the control catalogue, or show one control in full. |
+| `tsumikai story` | Security acceptance criteria for story refinement. |
+| `tsumikai baseline` | Record today's open threats as owned, dated debt. |
+| `tsumikai init` | Scaffold `.tsumikai/`. |
+| `tsumikai hypothesize` | Optional AI pass (below). |
+
+Every flag: [Reference](docs/reference.md#commands).
+
+## Configuration
+
+Four files in `.tsumikai/` hold what code cannot say. `tsumikai init` creates them with every field
+commented.
+
+| File | Holds | Owner |
+|---|---|---|
+| `model.yaml` | Assets and sensitivity, tenancy, privileged and public routes, how your codebase implements each control, assumptions, business invariants (which can require several controls together or one of several alternatives), your own controls, out-of-scope paths. | Service owner |
+| `policy.yaml` | Thresholds, mandatory controls, allowed public ports, trusted scanner rules. | Security and platform |
+| `exceptions.yaml` | Time-boxed risk acceptances: threat ID, approver, owner, reason, expiry, environments. | Risk approver |
+| `baseline.yaml` | Existing debt with an owner and a due date. | Curator |
+
+Guide: [Service model and risk ownership](docs/model.md). Every setting:
+[Reference](docs/reference.md#configuration).
+
+## What it reads
+
+| Area | Supported |
+|---|---|
+| Application code | Python (FastAPI, Flask) by syntax tree. JavaScript/TypeScript (Express, Fastify, Koa-style, Next.js, NestJS), Go (gin, echo, chi, fiber, gorilla, `net/http`), Java/Kotlin (Spring MVC), C# (ASP.NET), PHP (Laravel) by pattern. |
+| Any other stack | An OpenAPI or Swagger document, reconciled with the code: operations in one and not the other are reported. |
+| Infrastructure | Terraform, as HCL or plan JSON, for AWS, Google Cloud and Azure. |
+| Pipelines | GitHub Actions workflows. |
+| Evidence | JUnit XML from any test runner. SARIF from any scanner. |
+
+Depth and gaps for each: [Supported stacks and limits](docs/supported-stacks.md).
+
+## Three rules worth knowing
+
+**1. A change cannot approve itself.** Policy, model, exceptions and baseline are read from the target
+branch. A change's own edits to them are listed as "proposed, not applied" and take effect once merged.
+[Details](docs/model.md#a-change-cannot-approve-itself)
+
+**2. Only a passing test proves a control.** A marker in code or an owner's assumption is enough for
+ordinary controls. Tenant isolation, authorisation and data exposure need a passing bound test on the
+revision under review. A skipped, errored, ambiguous or assertion-free test earns nothing, and a failing
+one is red. [Details](docs/evidence.md)
+
+**3. A scanner finding is a report, not a fact.** A SARIF finding for this revision is amber for triage.
+It turns the gate red only for rules your policy lists as trusted. AI-proposed scenarios can raise amber
+and never red. [Details](docs/evidence.md#scanner-findings)
+
+### Optional AI pass
+
+`tsumikai hypothesize --out h.json` asks Claude for scenarios the rules may have missed on the changed
+elements, and `tsumikai check --hypotheses h.json` feeds them to the gate as hypotheses. It needs
+`pip install "tsumikai[ai] @ git+https://github.com/kademoslabs/tsumikai.git"` and Anthropic credentials. It **sends excerpts of the changed source files
+to the Claude API**, so it runs only when you invoke it.
+
+## Documentation
+
+| I want to… | Read |
+|---|---|
+| Install tsumikai and onboard a first service | [First run and service onboarding](docs/getting-started.md) |
+| Understand an amber, red or error result | [Reading and clearing a decision](docs/decisions.md) |
+| Write the test that proves a control | [Control cookbook](docs/controls.md) |
+| Describe my service, own debt and exceptions | [Service model and risk ownership](docs/model.md) |
+| Wire a pipeline or a deployment gate | [CI and deployment runbook](docs/ci.md) |
+| Refine a story, describe a change, file a ticket | [Story, change and risk templates](docs/templates.md) |
+| Know exactly what counts as evidence | [Evidence rules](docs/evidence.md) |
+| Look up a flag, a setting, a rule or the JSON output | [Reference](docs/reference.md) |
+| Check whether my stack is supported | [Supported stacks and limits](docs/supported-stacks.md) |
+| Maintain tsumikai | [Acceptance scenarios](docs/scenarios.md) |
+
+Index: [docs/README.md](docs/README.md).
+
+## Limits
+
+The ones that matter most before you rely on a green:
+
+- **Static analysis shows a control is applied, not that its logic is right.** That is why the mandatory
+  controls need a passing test.
+- **Outside Python, extractors read one file at a time.** A router mounted or protected in another file
+  is not seen. The usual result is an amber asking for a test.
+- **There is no data-flow graph.** Queues, workers and trust boundaries are not derived from code. Record
+  cross-component rules as invariants.
+- **Evidence is tied to a revision, not to a producer.** tsumikai cannot verify which job produced a
+  JUnit or SARIF file, or that a named reviewer approved. The pipeline establishes those.
+- **Not analysed:** Django, gRPC and GraphQL services, Rails, Rust, Kubernetes, CloudFormation,
+  Dockerfiles, and pipeline files other than GitHub Actions. Changes to them are coverage gaps (amber),
+  not passes.
+- **Green means policy was met for what changed.** It does not mean no risk remains.
+
+The full list, including what has not yet been exercised:
+[Supported stacks and limits](docs/supported-stacks.md#limits).
+
+## Contributing
+
+Contributions are welcome, and a small one is enough: an example of a framework pattern tsumikai misses,
+or a decision that was hard to act on. Start with [CONTRIBUTING.md](CONTRIBUTING.md), which says which
+single file each kind of change touches.
+
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest
+```
+
+- [Report a confusing decision](https://github.com/kademoslabs/tsumikai/issues/new?template=decision.yml)
+- [Contribute a framework example](https://github.com/kademoslabs/tsumikai/issues/new?template=framework.yml)
+- [Acceptance scenarios](docs/scenarios.md): the gate's expected behaviour, mapped to the tests that
+  assert it
+
+## Security
+
+Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md). That includes any way to
+obtain a green result that should not be green.
+
+## License
+
+[GNU General Public License v3.0](LICENSE).

@@ -1,0 +1,61 @@
+name: Report a confusing decision
+description: Share an unexpected result or a difficult review using a small synthetic example.
+title: "[Decision] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For sensitive security issues, including a way to get a green result that should not be green,
+        report privately as described in SECURITY.md.
+        Use synthetic names and data. Omit credentials, private source, customer data and raw CI artefacts.
+  - type: input
+    id: version
+    attributes:
+      label: Release or commit
+      description: Output of `tsumikai --version`, or the commit you installed from. Add the framework version if relevant.
+    validations:
+      required: true
+  - type: dropdown
+    id: actual
+    attributes:
+      label: What did you see?
+      options:
+        - Green
+        - Amber
+        - Red
+        - No verdict (exit code 3)
+        - Unclear how to proceed
+    validations:
+      required: true
+  - type: dropdown
+    id: context
+    attributes:
+      label: Where did this happen?
+      options:
+        - Local working tree
+        - Local committed revision
+        - CircleCI
+        - GitLab CI
+        - GitHub Actions
+        - Other CI or deployment
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen and why?
+      description: Which behaviour, control or review question should the report identify?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Smallest example or steps
+      description: Include the command, a synthetic change and the relevant report lines. The output of `tsumikai explain TSM-...` for the item is the most useful thing to paste. Mention whether advisory mode was used.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and workarounds
+      description: Which tests ran, what did they prove, and what did you try next? Mention the threat IDs (TSM-...) if available.

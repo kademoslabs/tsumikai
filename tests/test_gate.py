@@ -1,0 +1,1136 @@
+"""Each test is one PR scenario against the example service: base = examples/exports-api, head = base + a change."""
+import datetime as dt
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tsumikai import compose, engine, report, validate
+from tsumikai.cli import detect_base, main
+from tsumikai.evidence import Junit, comment_bindings
+from tsumikai.extract_iac import Expr, parse_hcl
+from tsumikai.model import fingerprint
+from tsumikai.trees import DirTree
+
+EXAMPLE = Path(__file__).parent.parent / "examples" / "exports-api"
+TODAY = dt.date(2026, 12, 11)
+
+NEW_ROUTE = '''
+
+@app.get("/exports/{export_id}/download")
+def download_export(export_id: str, user=Depends(get_current_user)):
+    return repo.get_export(export_id, tenant_id=None)
+'''
+NEW_ROUTE_TEST = '''
+
+@pytest.mark.tsumikai(control="CTL-TENANT-ISOLATION", route="GET /exports/{export_id}/download")
+def test_download_denies_other_tenant(client):
+    assert client.get("/exports/x/download").status_code == 404
+'''
+JUNIT = EXAMPLE / "evidence" / "junit.xml"
+
+
+@pytest.fixture
+def pr(tmp_path):
+    base, head = tmp_path / "base", tmp_path / "head"
+    shutil.copytree(EXAMPLE, base)
+    shutil.copytree(EXAMPLE, head)
+    return base, head
+
+
+def check(base, head, junit=JUNIT, **kw):
+    b, h = DirTree(str(base)), DirTree(str(head))
+    cfg = engine.load_config(h, b, kw.pop("today", TODAY), kw.pop("environment", None), kw.pop("approved", None))
+    errors, _ = validate.check(cfg)
+    assert not errors, errors
+    r = engine.run(h, b, cfg, head_sha=kw.pop("head_sha", "abc1234"), junit_paths=[str(junit)] if junit else None, **kw)
+    report.markdown(r)  # the report must always render
+    return r
+
+
+def append(path: Path, text: str):
+    path.write_text((path.read_text() if path.exists() else "") + text)
+
+
+def junit_with(tmp_path, extra: str) -> Path:
+    p = tmp_path / "junit.xml"
+    p.write_text(JUNIT.read_text().replace("</testsuite>", extra + "</testsuite>"))
+    return p
+
+
+def item(r, needle):
+    return next(g for g in r["gate_items"] if needle in g["title"])
+
+
+# ---------------------------------------------------------------- green
+
+def test_unchanged_service_is_green(pr):
+    assert check(*pr)["verdict"] == "green"
+
+
+def test_docs_only_change_is_green_with_explicit_classification(pr):
+    base, head = pr
+    append(head / "README.md", "# docs\n")
+    r = check(base, head)
+    assert r["verdict"] == "green" and r["coverage"]["no-impact"] == ["README.md"] and not r["model_diff"]
+
+
+def test_new_route_with_control_and_passing_test_is_green(pr, tmp_path):
+    base, head = pr
+    append(head / "app/main.py", NEW_ROUTE.replace("user=Depends(get_current_user)",
+                                                   "user=Depends(get_current_user), tenant=Depends(tenant_scope)"))
+    append(head / "tests/test_exports.py", NEW_ROUTE_TEST)
+    junit = junit_with(tmp_path, '<testcase classname="tests.test_exports" name="test_download_denies_other_tenant"/>')
+    r = check(base, head, junit=junit)
+    assert r["verdict"] == "green"
+    t = next(t for t in r["threats"] if t["rule_id"] == "TM-I-TENANT" and "download" in t["element_id"])
+    assert t["status"] == "verified"
+
+
+# ---------------------------------------------------------------- amber
+
+def test_new_route_without_tenant_evidence_is_amber_not_red(pr):
+    base, head = pr
+    append(head / "app/main.py", NEW_ROUTE)
+    r = check(base, head)
+    assert r["verdict"] == "amber"
+    g = item(r, "Cross-tenant access via GET /exports/{export_id}/download")
+    assert g["level"] == "review" and "pytest.mark.tsumikai" in g["clears"]
+    t = next(t for t in r["threats"] if t["fingerprint"] == g["fingerprint"])
+    assert t["confidence"] == "unresolved" and t["severity"] == "critical" and t["change"] == "new"
+    assert "tenant_scope" in t["remediation"]["snippet"]  # remediation uses the repo's own convention
+
+
+def test_marker_without_passing_test_is_amber_for_mandatory_control(pr):
+    base, head = pr
+    append(head / "app/main.py", NEW_ROUTE.replace("user=Depends(get_current_user)",
+                                                   "user=Depends(get_current_user), tenant=Depends(tenant_scope)"))
+    r = check(base, head)
+    t = next(t for t in r["threats"] if t["rule_id"] == "TM-I-TENANT" and "download" in t["element_id"])
+    assert r["verdict"] == "amber" and t["status"] == "unverified"
+
+
+def test_skipped_test_is_not_evidence(pr, tmp_path):
+    base, head = pr
+    append(head / "app/main.py", NEW_ROUTE.replace("user=Depends(get_current_user)",
+                                                   "user=Depends(get_current_user), tenant=Depends(tenant_scope)"))
+    append(head / "tests/test_exports.py", NEW_ROUTE_TEST)
+    junit = junit_with(tmp_path, '<testcase classname="tests.test_exports" name="test_download_denies_other_tenant"><skipped/></testcase>')
+    assert check(base, head, junit=junit)["verdict"] == "amber"
+
+
+def test_removing_a_control_reopens_the_gate(pr):
+    base, head = pr
+    main_py = head / "app/main.py"
+    main_py.write_text(main_py.read_text().replace('user=Depends(require_role("admin"))', "user=Depends(get_current_user)"))
+    (head / "tests/test_exports.py").write_text("")  # and the test that proved it is deleted
+    r = check(base, head)
+    g = item(r, "Privileged operation DELETE /admin/tenants/{tenant_id}")
+    assert r["verdict"] == "amber" and g["level"] == "review"
+    t = next(t for t in r["threats"] if t["fingerprint"] == g["fingerprint"])
+    assert any("lost it in this change" in e["detail"] for e in t["evidence"])
+
+
+def test_unclassified_public_bucket_is_amber(pr):
+    base, head = pr
+    append(head / "infra/main.tf", '\nresource "aws_s3_bucket" "site" {\n  acl = "public-read"\n}\n')
+    r = check(base, head)
+    assert r["verdict"] == "amber" and r["ctm"]["tm_update_needed"]
+
+
+def test_unresolvable_terraform_value_is_a_gap_until_the_plan_is_supplied(pr, tmp_path):
+    base, head = pr
+    append(head / "infra/main.tf", '\nresource "aws_db_instance" "db" {\n  publicly_accessible = var.public\n}\n')
+    r = check(base, head)
+    assert r["verdict"] == "amber" and "--tf-plan" in r["coverage"]["gaps"][0]["clears"]
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"resource_changes": [{
+        "address": "aws_db_instance.db", "mode": "managed", "type": "aws_db_instance", "name": "db",
+        "change": {"actions": ["create"], "after": {"publicly_accessible": False}, "after_unknown": {}}}]}))
+    assert check(base, head, plan_path=str(plan))["verdict"] == "green"
+
+
+def test_shared_control_change_needs_proof_on_every_route_that_uses_it(pr):
+    base, head = pr
+    auth = head / "app/auth.py"
+    auth.write_text(auth.read_text().replace("if user is None:", "if user is None and False:"))
+    r = check(base, head)
+    assert r["verdict"] == "amber" and item(r, "Shared control `get_current_user` changed")
+
+
+def test_hypotheses_can_ask_for_review_but_never_fail(pr, tmp_path):
+    base, head = pr
+    append(head / "app/main.py", NEW_ROUTE.replace("/download", "/dl").replace(
+        "user=Depends(get_current_user)", "user=Depends(get_current_user), tenant=Depends(tenant_scope)"))
+    append(head / "tests/test_exports.py", NEW_ROUTE_TEST.replace("/download", "/dl"))
+    junit = junit_with(tmp_path, '<testcase classname="tests.test_exports" name="test_download_denies_other_tenant"/>')
+    hyp = tmp_path / "h.json"
+    hyp.write_text(json.dumps([{"element": "route:GET /exports/{export_id}/dl", "title": "Signed URL outlives revocation",
+                                "severity": "critical", "stride": ["Information disclosure"]}]))
+    r = check(base, head, junit=junit, hypotheses_path=str(hyp))
+    assert r["verdict"] == "amber" and not [g for g in r["gate_items"] if g["level"] == "block"]
+
+
+# ------------------------------------------------------------------ red
+
+def test_failing_verification_test_is_red(pr, tmp_path):
+    base, head = pr
+    junit = tmp_path / "junit.xml"
+    junit.write_text(JUNIT.read_text().replace(
+        'name="test_get_export_denies_other_tenant" time="0.01"/>',
+        'name="test_get_export_denies_other_tenant"><failure>assert 200 == 404</failure></testcase>'))
+    r = check(base, head, junit=junit)
+    g = item(r, "Cross-tenant access via GET /exports/{export_id}")
+    assert r["verdict"] == "red" and g["level"] == "block" and "test_get_export_denies_other_tenant" in g["clears"]
+
+
+def test_public_access_to_private_store_is_red(pr):
+    base, head = pr
+    tf = head / "infra/main.tf"
+    tf.write_text(tf.read_text().replace("block_public_policy     = true", "block_public_policy     = false"))
+    r = check(base, head)
+    g = item(r, "Public access block disabled")
+    assert r["verdict"] == "red" and g["reason"] == "prohibited configuration verified in this revision"
+
+
+@pytest.mark.parametrize("hcl,needle", [
+    ('resource "aws_iam_policy" "p" {\n policy = jsonencode({Statement=[{Effect="Allow", Action="*", Resource="*"}]})\n}', "every action on every resource"),
+    ('resource "aws_security_group_rule" "ssh" {\n type="ingress"\n from_port=22\n to_port=22\n protocol="tcp"\n cidr_blocks=["0.0.0.0/0"]\n}', "22/SSH"),
+    ('resource "aws_iam_role" "r" {\n assume_role_policy = <<EOF\n{"Statement":[{"Effect":"Allow","Principal":{"AWS":"*"},"Action":"sts:AssumeRole"}]}\nEOF\n}', "assumed by any AWS principal"),
+])
+def test_prohibited_cloud_configuration_is_red(pr, hcl, needle):
+    base, head = pr
+    append(head / "infra/main.tf", "\n" + hcl + "\n")
+    r = check(base, head)
+    assert r["verdict"] == "red" and item(r, needle)["level"] == "block"
+
+
+def test_privileged_workflow_running_pr_code_is_red(pr):
+    base, head = pr
+    (head / ".github/workflows/label.yml").write_text(
+        "on: pull_request_target\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n"
+        "      - run: echo \"${{ github.event.pull_request.title }}\"\n")
+    r = check(base, head)
+    assert r["verdict"] == "red"
+    assert {t["rule_id"] for t in r["threats"] if t["disposition"] == "block"} == {"GHA-PWN-REQUEST", "GHA-SCRIPT-INJECTION"}
+
+
+def test_strict_convention_makes_absence_confirmed(pr):
+    base, head = pr
+    for d in (base, head):
+        m = d / ".tsumikai/model.yaml"
+        m.write_text(m.read_text().replace("authentication:   {markers: [get_current_user, require_role]}",
+                                           "authentication:   {markers: [get_current_user, require_role], strict: true}"))
+    append(head / "app/main.py", '\n\n@app.get("/reports")\ndef reports():\n    return []\n')
+    r = check(base, head)
+    assert r["verdict"] == "red" and item(r, "Unauthenticated access to GET /reports")["level"] == "block"
+
+
+# ------------------------------------------- exceptions, debt, policy, evidence
+
+def _except(root, fp, expires):
+    (root / ".tsumikai/exceptions.yaml").write_text(
+        f"exceptions:\n  - fingerprint: {fp}\n    reason: migration window\n    owner: '@team'\n"
+        f"    approved_by: '@appsec'\n    expires: {expires}\n    environments: [staging]\n")
+
+
+def test_existing_debt_does_not_block_unrelated_changes(pr):
+    base, head = pr
+    for d in (base, head):
+        append(d / "app/main.py", NEW_ROUTE)  # the weak route already exists on the base branch
+    append(head / "README.md", "docs\n")
+    r = check(base, head)
+    assert r["verdict"] == "green" and any(t["disposition"] == "debt" for t in r["threats"])
+
+
+def test_pr_cannot_relax_its_own_policy(pr):
+    base, head = pr
+    append(head / "app/main.py", NEW_ROUTE)
+    pol = head / ".tsumikai/policy.yaml"
+    pol.write_text(pol.read_text().replace("mandatory_controls: [CTL-TENANT-ISOLATION, CTL-AUTHZ, CTL-DATA-EXPOSURE]",
+                                           "mandatory_controls: []").replace("review_at: high", "review_at: critical")
+                   .replace("amber_blocks: true", "amber_blocks: false"))
+    r = check(base, head)
+    assert r["verdict"] == "amber" and r["policy"]["source"] == "base revision"
+
+
+# ----------------------------------------------------------- units + CLI + git
+
+def test_hcl_parser_keeps_unresolved_values_distinct_from_literals():
+    top = parse_hcl('resource "aws_s3_bucket" "b" {\n  acl = var.acl # c\n  tags = { a = "x", b = 1 }\n'
+                    '  n = 1 + var.x\n  s = "pre-${var.x}"\n  lifecycle {\n    prevent_destroy = true\n  }\n}\n')
+    b = top["resource"][0]
+    assert isinstance(b["acl"], Expr) and isinstance(b["n"], Expr) and isinstance(b["s"], Expr)
+    assert b["tags"] == {"a": "x", "b": 1} and b["lifecycle"][0]["prevent_destroy"] is True
+
+
+def test_flask_routes_are_extracted():
+    from tsumikai.extract_python import extract
+    src = ('from flask import Blueprint\nbp = Blueprint("x", __name__, url_prefix="/api")\n'
+           '@bp.route("/items/<int:item_id>", methods=["GET", "DELETE"])\n@login_required\ndef item(item_id):\n    audit_log()\n')
+    routes = extract("x.py", src)["routes"]
+    assert [(r["method"], r["path"]) for r in routes] == [("GET", "/api/items/{item_id}"), ("DELETE", "/api/items/{item_id}")]
+    assert routes[0]["decorators"] == ["login_required"] and routes[0]["calls"] == ["audit_log"] and routes[0]["framework"] == "flask"
+
+
+def test_cli_against_git_history(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    shutil.copytree(EXAMPLE, repo)
+    def g(*a):
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
+                       check=True, capture_output=True)
+    g("init", "-q", "-b", "main"); g("add", "-A"); g("commit", "-qm", "base")
+    g("checkout", "-qb", "feature")
+    append(repo / "app/main.py", NEW_ROUTE)
+    g("commit", "-qam", "add download")
+    out = tmp_path / "decision.json"
+    code = main(["check", "--repo", str(repo), "--base", "main", "--junit", str(JUNIT), "--json", str(out)])
+    assert code == 2 and json.loads(out.read_text())["verdict"] == "amber"
+    assert main(["check", "--repo", str(repo), "--base", "main", "--junit", str(JUNIT), "--advisory"]) == 0
+    assert main(["check", "--repo", str(repo), "--base", "main", "--head", "main", "--junit", str(JUNIT)]) == 0
+
+
+def test_baseline_records_owned_dated_debt(pr, capsys):
+    _, head = pr
+    append(head / "app/main.py", NEW_ROUTE)
+    assert main(["baseline", "--repo", str(head), "--today", "2026-12-11"]) == 0
+    text = (head / ".tsumikai/baseline.yaml").read_text()
+    assert "@acme/exports-team" in text and "2026-12-18" in text  # critical => due in 7 days
+    assert main(["check", "--repo", str(head), "--full", "--junit", str(JUNIT)]) == 0
+
+
+# ------------------------------------------------ a change cannot approve itself
+
+PUBLIC = ("block_public_policy     = true", "block_public_policy     = false")
+
+
+def _make_public(head):
+    tf = head / "infra/main.tf"
+    tf.write_text(tf.read_text().replace(*PUBLIC))
+
+
+def test_exception_proposed_by_the_same_change_is_not_applied(pr):
+    base, head = pr
+    _make_public(head)
+    fp = item(check(base, head), "Public access block disabled")["fingerprint"]
+    _except(head, fp, "2027-01-31")
+    r = check(base, head)
+    assert r["verdict"] == "red" and r["inputs"]["proposed_not_applied"] == [".tsumikai/exceptions.yaml"]
+    assert any("Proposed, not applied" in n for n in r["notes"])
+
+
+def test_exception_merged_to_base_is_green_visible_and_expires(pr):
+    base, head = pr
+    _make_public(head)
+    fp = item(check(base, head), "Public access block disabled")["fingerprint"]
+    for d in (base, head):
+        _except(d, fp, "2027-01-31")
+    r = check(base, head)
+    assert r["verdict"] == "green" and "Accepted risk (visible exception)" in report.markdown(r)
+    assert check(base, head, today=dt.date(2027, 2, 1))["verdict"] == "red"      # expired on its own
+    assert check(base, head, environment="prod")["verdict"] == "red"             # bound to staging only
+    assert check(base, head, environment="staging")["verdict"] == "green"
+
+
+def test_head_inputs_are_honoured_only_when_base_policy_and_codeowners_allow_it(pr):
+    base, head = pr
+    for d in (base, head):
+        pol = d / ".tsumikai/policy.yaml"
+        pol.write_text(pol.read_text().replace("inputs_from: base", "inputs_from: head-if-codeowners"))
+    _make_public(head)
+    fp = item(check(base, head), "Public access block disabled")["fingerprint"]
+    _except(head, fp, "2027-01-31")
+    # a CODEOWNERS pattern names reviewers; it does not show that one approved this revision
+    r = check(base, head)
+    assert r["verdict"] == "red" and any("--inputs-approved-by" in n for n in r["notes"])
+    assert check(base, head, approved="@acme/security")["verdict"] == "green"   # the pipeline attests approval
+    (base / ".github/CODEOWNERS").unlink()
+    assert check(base, head, approved="@acme/security")["verdict"] == "red"     # no protection on base
+
+
+def test_model_edits_in_a_change_do_not_scope_out_its_own_files(pr):
+    base, head = pr
+    (head / "deploy.sh").write_text("#!/bin/sh\n")
+    assert check(base, head)["coverage"]["gaps"][0]["where"] == "deploy.sh"
+    m = head / ".tsumikai/model.yaml"
+    m.write_text(m.read_text().replace('ignore: ["evidence/**"]', 'ignore: ["evidence/**", "*.sh"]'))
+    assert check(base, head)["verdict"] == "amber"          # self-serve ignore is only a proposal
+    (base / ".tsumikai/model.yaml").write_text(m.read_text())
+    assert check(base, head)["verdict"] == "green"          # owners merged it first
+
+
+def test_reviewer_attestation_clears_coverage_gaps_but_not_missing_evidence(pr):
+    base, head = pr
+    (head / "deploy.sh").write_text("#!/bin/sh\n")
+    assert check(base, head, reviewed_by="@appsec-lead")["verdict"] == "green"
+    append(head / "app/main.py", NEW_ROUTE)
+    assert check(base, head, reviewed_by="@appsec-lead")["verdict"] == "amber"
+
+
+# ------------------------------------------------ test binding <-> JUnit result
+
+def _junit(tmp_path, body, props=""):
+    p = tmp_path / "j.xml"
+    p.write_text(f"<testsuites><testsuite><properties>{props}</properties>{body}</testsuite></testsuites>")
+    return [str(p)]
+
+
+def test_junit_matching_rule(tmp_path):
+    b = {"file": "tests/test_exports.py", "func": "test_denies", "junit": None}
+    j = lambda body: Junit(_junit(tmp_path, body), "", False, [])  # noqa: E731
+    assert j('<testcase classname="tests.test_exports" name="test_denies"/>').outcome(b) == "passed"
+    assert j('<testcase classname="tests.test_exports.TestX" name="test_denies[other-tenant]"/>').outcome(b) == "passed"
+    assert j('<testcase classname="x" file="tests/test_exports.py" name="test_denies"/>').outcome(b) == "passed"
+    # same function name in a different file is not this test
+    assert j('<testcase classname="tests.test_other" name="test_denies"/>').outcome(b) == "not-run"
+    assert j('<testcase classname="x" file="tests/test_other.py" name="test_denies"/>').outcome(b) == "not-run"
+    assert j('<testcase classname="tests.test_exports" name="test_denies"><skipped/></testcase>').outcome(b) == "skipped"
+    both = ('<testcase classname="tests.test_exports" name="test_denies[a]"/>'
+            '<testcase classname="tests.test_exports" name="test_denies[b]"><error/></testcase>')
+    assert j(both).outcome(b) == "errored"      # a fixture error is not a failed assertion
+    assert j(both.replace("<error/>", "<failure/>")).outcome(b) == "failed"   # one failing parameter outweighs a pass
+    retried = '<testcase classname="tests.test_exports" name="test_denies"><flakyFailure/></testcase>'
+    assert j(retried).outcome(b) == "failed"    # failed, then passed on retry: the failure stands
+    twice = ('<testcase classname="tests.test_exports" name="test_denies"/>'
+             '<testcase classname="x" file="pkg/tests/test_exports.py" name="test_denies"/>')
+    assert j(twice).outcome(b) == "ambiguous"   # two different tests match: no credit
+    assert j(twice).outcome({**b, "junit": "tests.test_exports::test_denies"}) == "passed"
+    # a pytest binding knows its class: a same-named method on another class is a different test
+    m = {**b, "cls": "TestA"}
+    assert j('<testcase classname="tests.test_exports.TestA" name="test_denies"/>').outcome(m) == "passed"
+    assert j('<testcase classname="tests.test_exports.TestB" name="test_denies"/>').outcome(m) == "not-run"
+    explicit = {**b, "junit": "com.acme.ExportIT::deniesOtherTenant"}
+    assert j('<testcase classname="com.acme.ExportIT" name="deniesOtherTenant"/>').outcome(explicit) == "passed"
+    assert j('<testcase classname="tests.test_exports" name="test_denies"/>').outcome(explicit) == "not-run"
+    # JS runners prefix the suite title; Go reports the package as classname
+    js = {"file": "test/exports.test.ts", "func": "denies other tenant", "junit": None}
+    assert j('<testcase classname="exports.test" file="test/exports.test.ts" name="exports denies other tenant"/>').outcome(js) == "passed"
+    go = {"file": "internal/api/exports_test.go", "func": "TestDenies", "junit": None}
+    assert j('<testcase classname="github.com/acme/svc/internal/api" name="TestDenies"/>').outcome(go) == "passed"
+
+
+def test_junit_from_another_revision_is_not_evidence(pr, tmp_path):
+    base, head = pr
+    cases = JUNIT.read_text().split("<testsuite ", 1)[1].split(">", 1)[1].rsplit("</testsuite>", 1)[0]
+    stale = _junit(tmp_path, cases, '<property name="tsumikai.revision" value="deadbeef0000"/>')
+    append(head / "app/main.py", "\n")  # nothing material changes; the three mandatory controls must still prove out
+    b, h = DirTree(str(base)), DirTree(str(head))
+    r = engine.run(h, b, engine.load_config(h, b, TODAY, None), head_sha="abc1234", junit_paths=stale)
+    assert r["verdict"] == "amber" and any("stale evidence" in n for n in r["notes"])
+    good = _junit(tmp_path, cases, '<property name="tsumikai.revision" value="abc1234"/>')
+    r = engine.run(h, b, engine.load_config(h, b, TODAY, None), head_sha="abc1234", junit_paths=good)
+    assert r["verdict"] == "green" and all(x["outcome"] == "passed" for x in r["bindings"])
+
+
+def test_unmatched_binding_is_reported_with_the_expected_id(pr, tmp_path):
+    base, head = pr
+    append(head / "app/main.py", NEW_ROUTE.replace("user=Depends(get_current_user)",
+                                                   "user=Depends(get_current_user), tenant=Depends(tenant_scope)"))
+    append(head / "tests/test_exports.py", NEW_ROUTE_TEST)
+    r = check(base, head)  # the sample JUnit has no result for the new test
+    assert r["verdict"] == "amber"
+    assert any("no JUnit result matched" in n and "test_download_denies_other_tenant" in n for n in r["notes"])
+    assert [b for b in r["bindings"] if b["added_in_this_change"]][0]["test"] == "test_download_denies_other_tenant"
+
+
+# ------------------------------------------------ scanner findings
+
+def _sarif_file(tmp_path, rev):
+    p = tmp_path / f"{rev}.sarif"
+    p.write_text(json.dumps({"runs": [{"tool": {"driver": {"name": "scanner"}},
+                                       "versionControlProvenance": [{"revisionId": rev}],
+                                       "results": [{"ruleId": "sqli", "level": "error", "message": {"text": "SQL injection"},
+                                                    "locations": [{"physicalLocation": {"artifactLocation": {"uri": "app/repo.py"},
+                                                                                        "region": {"startLine": 4}}}]}]}]}))
+    return [str(p)]
+
+
+def test_scanner_finding_needs_triage_and_blocks_only_when_policy_trusts_the_rule(pr, tmp_path):
+    base, head = pr
+    append(head / "app/repo.py", "\n# changed\n")
+    stale = check(base, head, sarif_paths=_sarif_file(tmp_path, "0ld0ld0"))
+    assert stale["verdict"] == "green" and any("stale, ignored" in n for n in stale["notes"])
+    r = check(base, head, sarif_paths=_sarif_file(tmp_path, "abc1234"))
+    g = item(r, "scanner: SQL injection")
+    assert r["verdict"] == "amber" and "triage" in g["reason"]     # right revision, unverified finding
+    append(base / ".tsumikai/policy.yaml", "external_findings:\n  trusted: ['scanner/sqli']\n")
+    assert check(base, head, sarif_paths=_sarif_file(tmp_path, "abc1234"))["verdict"] == "red"
+    for d in (base, head):
+        (d / ".tsumikai/exceptions.yaml").write_text(
+            f"exceptions:\n  - fingerprint: {g['fingerprint']}\n    reason: false positive, query is parameterised\n"
+            "    owner: '@team'\n    approved_by: '@appsec'\n    expires: 2027-03-01\n")
+    assert check(base, head, sarif_paths=_sarif_file(tmp_path, "abc1234"))["verdict"] == "green"
+
+
+# ------------------------------------------------ any repository: other stacks
+
+def routes_of(path, src):
+    from tsumikai.extract_lex import extract
+    return {f"{r['method']} {r['path']}": r for r in extract(path, src)["routes"]}
+
+
+def test_express_routes_see_middleware_in_registration_order_and_ignore_http_clients():
+    r = routes_of("src/app.js", """
+const express = require('express'); const app = express(); const admin = express.Router();
+app.get('/health', (req, res) => res.send('ok'));
+app.use(requireAuth);
+app.use('/admin', admin);
+admin.delete('/tenants/:id', requireRole('admin'), async (req, res) => { auditLog(req.user); });
+axios.get('/api/other', {});
+""")
+    assert set(r) == {"GET /health", "DELETE /admin/tenants/{id}"}
+    assert "requireAuth" not in r["GET /health"]["depends"]        # registered before app.use(requireAuth)
+    assert {"requireAuth", "requireRole"} <= set(r["DELETE /admin/tenants/{id}"]["depends"])
+    assert "auditLog" in r["DELETE /admin/tenants/{id}"]["calls"]
+
+
+@pytest.mark.parametrize("path,src,route,marker", [
+    ("x.controller.ts", "@UseGuards(JwtAuthGuard)\n@Controller('exports')\nexport class C {\n  @Get(':id')\n  @UseGuards(TenantGuard)\n  one(@Param('id') id: string) { return 1; }\n}", "GET /exports/{id}", "TenantGuard"),
+    ("A.java", '@RestController\n@RequestMapping("/api")\npublic class A {\n  @DeleteMapping("/t/{id}")\n  @PreAuthorize("hasRole(\'ADMIN\')")\n  public void del(@PathVariable Long id) { audit.record(id); }\n}', "DELETE /api/t/{id}", "PreAuthorize"),
+    ("C.cs", '[Authorize]\n[Route("api/[controller]")]\npublic class ExportsController : ControllerBase {\n  [HttpGet("{id:int}")]\n  public IActionResult Get(int id) { return Ok(); }\n}', "GET /api/exports/{id}", "Authorize"),
+    ("P.cs", 'app.MapPost("/exports", (Req r) => svc.Create(r)).RequireAuthorization();', "POST /exports", "RequireAuthorization"),
+    ("main.go", 'func main() {\n api := r.Group("/api", AuthRequired())\n api.GET("/exports/:id", getExport)\n http.Get("https://x/y")\n}', "GET /api/exports/{id}", "AuthRequired"),
+    ("routes/api.php", "<?php\nRoute::middleware(['auth:sanctum'])->prefix('exports')->group(function () {\n Route::get('/{id}', [C::class, 'show']);\n});", "GET /exports/{id}", "auth"),
+    ("app/api/exports/[id]/route.ts", "export async function GET(req) { await requireSession(); }", "GET /api/exports/{id}", "requireSession"),
+])
+def test_routes_and_markers_in_other_stacks(path, src, route, marker):
+    r = routes_of(path, src)
+    assert list(r) == [route]
+    assert marker in set(r[route]["decorators"]) | set(r[route]["depends"]) | set(r[route]["calls"])
+
+
+def test_go_service_end_to_end_with_comment_bound_test(tmp_path):
+    base, head = tmp_path / "base", tmp_path / "head"
+    for d in (base, head):
+        (d / ".tsumikai").mkdir(parents=True)
+        (d / ".tsumikai/model.yaml").write_text(
+            "service: {name: go-svc, multi_tenant: true, exposure: internet}\n"
+            "assets: [{id: exports, sensitivity: restricted, tenant_scoped: true, routes: ['/api/exports*']}]\n"
+            "conventions:\n  authentication: {markers: [AuthRequired]}\n  tenant_isolation: {markers: [TenantScope]}\n")
+        (d / "main.go").write_text('package main\nfunc main() {\n api := r.Group("/api", AuthRequired())\n}\n')
+    append(head / "main.go", 'func routes() {\n api.GET("/exports/:id", TenantScope(), getExport)\n}\n')
+    r = check(base, head, junit=None)
+    assert r["verdict"] == "amber" and "tsumikai: verifies CTL-TENANT-ISOLATION on GET /api/exports/{id}" in \
+        item(r, "Cross-tenant access")["clears"]
+    (head / "api").mkdir()
+    (head / "api/exports_test.go").write_text(
+        "package main\n// tsumikai: verifies CTL-TENANT-ISOLATION on GET /api/exports/{id}\n"
+        "func TestExportDeniesOtherTenant(t *testing.T) {}\n")
+    j = tmp_path / "go.xml"
+    j.write_text('<testsuite><testcase classname="github.com/acme/go-svc/api" name="TestExportDeniesOtherTenant"/></testsuite>')
+    assert check(base, head, junit=j)["verdict"] == "green"
+
+
+def test_route_known_only_from_an_api_contract_needs_proof(pr):
+    base, head = pr
+    (head / "openapi.yaml").write_text(
+        "openapi: 3.0.0\nsecurity: [{get_current_user: []}]\npaths:\n  /reports:\n    get: {operationId: listReports}\n")
+    r = check(base, head)
+    t = next(t for t in r["threats"] if t["rule_id"] == "TM-S-AUTHN" and t["element_id"] == "route:GET /reports")
+    assert r["verdict"] == "amber" and t["status"] == "unverified"
+    assert "API contract" in t["evidence"][0]["detail"]
+
+
+# ------------------------------------------------ depth: across files and into helpers
+
+def test_router_prefix_and_dependencies_from_another_file(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/__init__.py").write_text("")
+    (tmp_path / "app/main.py").write_text(
+        "from fastapi import Depends, FastAPI\nfrom .auth import get_current_user\nfrom .routers import reports\n"
+        "app = FastAPI()\napp.include_router(reports.router, prefix='/v1', dependencies=[Depends(get_current_user)])\n")
+    (tmp_path / "app/auth.py").write_text("def get_current_user():\n    return 1\n")
+    (tmp_path / "app/routers").mkdir()
+    (tmp_path / "app/routers/__init__.py").write_text("")
+    (tmp_path / "app/routers/reports.py").write_text(
+        "from fastapi import APIRouter\nfrom ..services import load\nrouter = APIRouter(prefix='/reports')\n"
+        "@router.get('/{report_id}')\ndef get_report(report_id: str):\n    return load(report_id)\n")
+    (tmp_path / "app/services.py").write_text(
+        "from .audit import audit_log\ndef load(report_id):\n    audit_log(report_id)\n")
+    (tmp_path / "app/audit.py").write_text("def audit_log(x):\n    pass\n")
+    t = DirTree(str(tmp_path))
+    a = engine.analyse(t, engine.load_config(t, None, TODAY, None), None, False, None, {})
+    el = a.elements["route:GET /v1/reports/{report_id}"]
+    assert "get_current_user" in el.props["depends"]                      # from include_router in main.py
+    assert "audit_log" in el.props["calls"] and el.props["via"]["audit_log"] == "load"   # reached through a helper
+
+
+def test_change_in_a_called_function_marks_the_route_changed_and_reopens_its_gap(pr):
+    base, head = pr
+    for d in (base, head):
+        append(d / "app/main.py", NEW_ROUTE)        # pre-existing gap: download route without tenant evidence
+    assert check(base, head)["verdict"] == "green"  # untouched debt does not block
+    append(head / "app/repo.py", "\n\ndef get_export(export_id, tenant_id):\n    return None  # rewritten\n")
+    r = check(base, head)
+    changed = {e["id"] for e in r["model_diff"] if e["change"] == "changed"}
+    assert "route:GET /exports/{export_id}/download" in changed
+    g = item(r, "Cross-tenant access via GET /exports/{export_id}/download")
+    assert r["verdict"] == "amber" and "reopened" in g["title"]
+
+
+# ------------------------------------------------ other clouds, any CI
+
+@pytest.mark.parametrize("hcl,needle", [
+    ('resource "google_compute_firewall" "ssh" {\n source_ranges = ["0.0.0.0/0"]\n allow {\n  protocol = "tcp"\n  ports = ["22"]\n }\n}', "22/SSH"),
+    ('resource "google_project_iam_member" "o" {\n role = "roles/owner"\n member = "user:a@example.com"\n}', "project Owner"),
+    ('resource "azurerm_network_security_rule" "rdp" {\n direction = "Inbound"\n access = "Allow"\n source_address_prefix = "*"\n destination_port_range = "3389"\n}', "3389/RDP"),
+    ('resource "azurerm_mssql_firewall_rule" "all" {\n start_ip_address = "0.0.0.0"\n end_ip_address = "255.255.255.255"\n}', None),
+])
+def test_gcp_and_azure_exposure(pr, hcl, needle):
+    base, head = pr
+    append(head / "infra/main.tf", "\n" + hcl + "\n")
+    r = check(base, head)
+    if needle:
+        assert r["verdict"] == "red" and item(r, needle)["level"] == "block"
+    else:
+        assert r["verdict"] == "amber" and item(r, "opens the database")  # store not classified in the model
+
+
+def test_plan_addresses_inside_modules_line_up_with_source():
+    from tsumikai.extract_iac import plan_resources
+    plan = {"resource_changes": [
+        {"address": "module.data.aws_s3_bucket.exports", "mode": "managed", "type": "aws_s3_bucket", "name": "exports",
+         "change": {"actions": ["no-op"], "after": {"bucket": "x"}}},
+        {"address": "module.a.aws_iam_role.r", "mode": "managed", "type": "aws_iam_role", "name": "r",
+         "change": {"actions": ["create"], "after": {"name": "a"}}},
+        {"address": "module.b.aws_iam_role.r", "mode": "managed", "type": "aws_iam_role", "name": "r",
+         "change": {"actions": ["create"], "after": {"name": "b"}}}]}
+    assert [r["address"] for r in plan_resources("p.json", json.dumps(plan))] == [
+        "aws_s3_bucket.exports", "module.a.aws_iam_role.r", "module.b.aws_iam_role.r"]
+
+
+@pytest.mark.parametrize("env,expected", [
+    ({"GITHUB_BASE_REF": "main"}, "origin/main"),
+    ({"CI_MERGE_REQUEST_DIFF_BASE_SHA": "abc"}, "abc"),
+    ({"SYSTEM_PULLREQUEST_TARGETBRANCH": "refs/heads/release"}, "origin/release"),
+    ({"BITBUCKET_PR_DESTINATION_BRANCH": "main"}, "origin/main"),
+    ({"CHANGE_TARGET": "main"}, "origin/main"),
+    ({"TSUMIKAI_BASE": "v1.2", "GITHUB_BASE_REF": "main"}, "v1.2"),
+    ({}, None),
+])
+def test_base_is_detected_on_any_ci(env, expected):
+    assert detect_base(env)[0] == expected
+
+
+def test_comment_binding_forms():
+    b = comment_bindings("x.spec.ts", "/* tsumikai: verifies CTL-AUTHN on GET /a junit=Suite::name */\nit('x', () => {})")[0]
+    assert (b["control"], b["target"], b["junit"], b["func"]) == ("CTL-AUTHN", "route:GET /a", "Suite::name", "x")
+
+
+def test_ai_hypotheses_are_limited_to_shown_elements_and_feed_the_gate(pr, tmp_path):
+    pytest.importorskip("pydantic")
+    from types import SimpleNamespace as NS
+    from tsumikai import ai
+    base, head = pr
+    append(head / "app/main.py", NEW_ROUTE)
+    r = check(base, head)
+    seen = {}
+
+    class FakeMessages:
+        def parse(self, **kw):
+            seen.update(kw)
+            mk = lambda el: NS(element=el, title="Download ignores export status", stride=["Information disclosure"],  # noqa: E731
+                               severity="high", scenario="s", impact="i", rationale="line 47")
+            return NS(stop_reason="end_turn", parsed_output=NS(hypotheses=[
+                mk("route:GET /exports/{export_id}/download"), mk("route:GET /not/shown")]))
+
+    hyp = ai.generate(r, DirTree(str(head)), client=NS(messages=FakeMessages()))
+    assert [h["element"] for h in hyp] == ["route:GET /exports/{export_id}/download"]
+    prompt = seen["messages"][0]["content"]
+    assert "download_export" in prompt and "Cross-tenant access" in prompt and seen["model"] == "claude-opus-5-5"
+    out = tmp_path / "h.json"
+    ai.write(str(out), hyp)
+    assert any(t["status"] == "hypothesis" for t in check(base, head, hypotheses_path=str(out))["threats"])
+
+
+# ------------------------------------------------- evidence that earns no credit
+
+DL = '<testcase classname="tests.test_exports" name="test_download_denies_other_tenant">%s</testcase>'
+
+
+def _download(pr, test=NEW_ROUTE_TEST):
+    base, head = pr
+    append(head / "app/main.py", NEW_ROUTE.replace("tenant_id=None", "tenant_id=tenant_scope(user)"))
+    append(head / "tests/test_exports.py", test)
+    return base, head
+
+
+def test_fixture_error_is_unverified_not_a_failed_control(pr, tmp_path):
+    base, head = _download(pr)
+    r = check(base, head, junit=junit_with(tmp_path, DL % "<error/>"))
+    assert r["verdict"] == "amber" and any("errored before" in n for n in r["notes"])
+    assert check(base, head, junit=junit_with(tmp_path, DL % "<failure/>"))["verdict"] == "red"
+    assert check(base, head, junit=junit_with(tmp_path, DL % ""))["verdict"] == "green"
+
+
+def test_a_test_that_cannot_fail_earns_no_credit(pr, tmp_path):
+    empty = NEW_ROUTE_TEST.replace('    assert client.get("/exports/x/download").status_code == 404', "    ...")
+    base, head = _download(pr, empty)
+    r = check(base, head, junit=junit_with(tmp_path, DL % ""))
+    assert r["verdict"] == "amber" and any("no assertion" in n for n in r["notes"])
+
+
+def test_expected_failure_marker_earns_no_credit(pr, tmp_path):
+    marked = NEW_ROUTE_TEST.replace("@pytest.mark.tsumikai", "@pytest.mark.xfail\n@pytest.mark.tsumikai")
+    base, head = _download(pr, marked)
+    r = check(base, head, junit=junit_with(tmp_path, DL % ""))
+    assert r["verdict"] == "amber" and any("xfail" in n for n in r["notes"])
+
+
+def test_unreadable_junit_is_missing_evidence_not_a_crash(pr, tmp_path):
+    base, head = _download(pr)
+    bad = tmp_path / "bad.xml"
+    bad.write_text("<testsuites><testsuite>")
+    r = check(base, head, junit=bad)
+    assert r["verdict"] == "amber" and any("could not be read" in n for n in r["notes"])
+
+
+# ----------------------------------------- convention breach vs a proven failure
+
+def _strict(pr, gate=""):
+    base, head = pr
+    for d in (base, head):
+        m = d / ".tsumikai/model.yaml"
+        m.write_text(m.read_text().replace("authentication:   {markers: [get_current_user, require_role]}",
+                                           "authentication:   {markers: [get_current_user, require_role], strict: true}"))
+        if gate:
+            pol = d / ".tsumikai/policy.yaml"
+            pol.write_text(pol.read_text().replace("convention_breach: block", gate))
+    append(head / "app/main.py", '\n\n@app.get("/reports")\ndef reports():\n    return []\n')
+    return base, head
+
+
+def test_convention_breach_is_reported_as_a_breach_and_policy_can_hold_instead_of_block(pr):
+    base, head = _strict(pr, "convention_breach: review")
+    g = item(check(base, head), "Unauthenticated access to GET /reports")
+    assert g["level"] == "review" and "convention breach, not proof" in g["reason"]
+
+
+def test_a_passing_test_verifies_the_control_even_when_the_strict_marker_is_absent(pr, tmp_path):
+    base, head = _strict(pr)
+    append(head / "tests/test_exports.py", '\n\n@pytest.mark.tsumikai(control="CTL-AUTHN", route="GET /reports")\n'
+           'def test_reports_rejects_anonymous(client):\n    assert client.get("/reports").status_code == 401\n')
+    j = junit_with(tmp_path, '<testcase classname="tests.test_exports" name="test_reports_rejects_anonymous"/>')
+    r = check(base, head, junit=j)
+    assert not [g for g in r["gate_items"] if "Unauthenticated" in g["title"]]
+
+
+# ------------------------------------------------------ debt, assumptions, mounts
+
+def test_existing_debt_can_be_required_to_be_in_the_reviewed_baseline(pr):
+    base, head = pr
+    for d in (base, head):
+        append(d / "app/main.py", NEW_ROUTE)                       # the gap exists on both sides
+        pol = d / ".tsumikai/policy.yaml"
+        pol.write_text(pol.read_text().replace("existing_debt: advisory", "existing_debt: baseline-only"))
+    append(head / "README.md", "docs\n")
+    r = check(base, head)
+    assert r["verdict"] == "amber" and "not in the reviewed baseline" in r["gate_items"][0]["reason"]
+    assert main(["baseline", "--repo", str(base), "--today", "2026-12-11"]) == 0
+    assert check(base, head)["verdict"] == "green"                 # recorded on base: tracked debt
+
+
+def test_expired_assumption_stops_counting_as_evidence(pr):
+    base, head = pr
+    for d in (base, head):
+        m = d / ".tsumikai/model.yaml"
+        m.write_text(m.read_text()
+                     .replace('scope: ["GET /health"]', 'scope: ["GET /health", "GET /ping"]')
+                     .replace("review_by: 2027-06-30", "review_by: 2026-06-30")
+                     .replace('    - route: "GET /health"',
+                              '    - {route: "GET /ping", approved_by: "@acme/appsec", reason: probe}\n'
+                              '    - route: "GET /health"'))
+        pol = d / ".tsumikai/policy.yaml"
+        pol.write_text(pol.read_text().replace("review_at: high", "review_at: low"))
+    append(head / "app/main.py", '\n\n@app.get("/ping")\ndef ping():\n    return "ok"\n')
+    r = check(base, head)
+    assert r["verdict"] == "amber"
+    assert any("gateway-rate-limit-health" in n and "no longer counts" in n for n in r["notes"])
+    assert check(base, head, today=dt.date(2026, 6, 1))["verdict"] == "green"   # before the review date it counted
+
+
+def test_router_mounted_twice_yields_both_effective_routes(tmp_path):
+    (tmp_path / "api.py").write_text(
+        "from fastapi import APIRouter\nrouter = APIRouter()\n\n@router.get('/items')\ndef items():\n    return []\n")
+    (tmp_path / "main.py").write_text(
+        "from fastapi import FastAPI\nfrom api import router\napp = FastAPI()\n"
+        "app.include_router(router, prefix='/v1')\napp.include_router(router, prefix='/internal')\n")
+    t = DirTree(str(tmp_path))
+    r = engine.run(t, None, engine.load_config(t, None, TODAY, None))
+    assert {"route:GET /v1/items", "route:GET /internal/items"} <= {m["id"] for m in r["model_diff"]}
+
+
+# ------------------------------------------------------------------- invariants
+
+INVARIANT = """
+invariants:
+  - id: INV-TENANT-001
+    statement: An export belongs to exactly one tenant through creation, processing and download.
+    applies_to: ["/exports*", "app/worker.py"]
+    required_controls: [CTL-TENANT-ISOLATION]
+    severity: critical
+    owner: "@acme/exports-team"
+"""
+INV_TEST = '''
+
+@pytest.mark.tsumikai(control="CTL-TENANT-ISOLATION", element="invariant:INV-TENANT-001")
+def test_export_keeps_its_tenant_end_to_end(client, worker):
+    assert worker.run_once().tenant_id == "a"
+'''
+INV_CASE = '<testcase classname="tests.test_exports" name="test_export_keeps_its_tenant_end_to_end"/>'
+
+
+def _invariant(pr, with_test=True):
+    base, head = pr
+    for d in (base, head):
+        append(d / ".tsumikai/model.yaml", INVARIANT)
+        (d / "app/worker.py").write_text("def run_once():\n    return None\n")
+        if with_test:
+            append(d / "tests/test_exports.py", INV_TEST)
+    return base, head
+
+
+def test_invariant_change_in_an_unrouted_component_needs_its_end_to_end_test(pr, tmp_path):
+    base, head = _invariant(pr)
+    (head / "app/worker.py").write_text("def run_once():\n    return 'changed'\n")   # no route touched
+    r = check(base, head)                                                  # the sample JUnit has no such test
+    g = item(r, "Invariant INV-TENANT-001")
+    assert r["verdict"] == "amber" and "invariant:INV-TENANT-001" in g["clears"]
+    assert check(base, head, junit=junit_with(tmp_path, INV_CASE))["verdict"] == "green"
+    failing = junit_with(tmp_path, INV_CASE.replace("/>", "><failure/></testcase>"))
+    assert check(base, head, junit=failing)["verdict"] == "red"
+
+
+def test_unverified_invariant_is_debt_until_its_flow_changes(pr):
+    base, head = _invariant(pr, with_test=False)
+    append(head / "README.md", "docs\n")
+    assert check(base, head)["verdict"] == "green"                         # untouched: existing debt
+    (head / "app/worker.py").write_text("def run_once():\n    return 'changed'\n")
+    assert check(base, head)["verdict"] == "amber"                         # the flow changed: reopened
+
+
+# ---------------------------------------- execution, decision and enforcement
+
+def _git_repo(tmp_path):
+    repo = tmp_path / "repo"
+    shutil.copytree(EXAMPLE, repo)
+    run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@example.com")
+    run("config", "user.name", "t")
+    run("add", "-A")
+    run("commit", "-q", "-m", "base")
+    return repo, run
+
+
+def test_advisory_reports_the_real_verdict_but_does_not_enforce(pr, tmp_path):
+    base, head = pr
+    _make_public(head)
+    out = tmp_path / "d.json"
+    args = ["check", "--repo", str(head), "--base-dir", str(base), "--junit", str(JUNIT), "--json", str(out)]
+    assert main(args) == 1
+    assert main(args + ["--advisory"]) == 0
+    d = json.loads(out.read_text())
+    assert (d["verdict"], d["execution"], d["enforcement"], d["exit_code"]) == ("red", "complete", "advisory", 0)
+
+
+def test_unresolvable_base_is_an_error_not_a_colour_even_in_advisory(tmp_path, monkeypatch):
+    repo, _ = _git_repo(tmp_path)
+    out, gh = tmp_path / "d.json", tmp_path / "gh.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(gh))
+    assert main(["check", "--repo", str(repo), "--base", "origin/nope", "--json", str(out), "--advisory"]) == 3
+    d = json.loads(out.read_text())
+    assert d["execution"] == "error" and d["verdict"] is None and "could not be resolved" in d["error"]
+    assert "execution=error" in gh.read_text() and "verdict=error" in gh.read_text()
+
+
+@pytest.mark.parametrize("file,old,new,needle", [
+    ("policy.yaml", "gate:", "gate: [", "not valid YAML"),
+    ("policy.yaml", "block_at: high", "block_at: hgih", "is not one of"),
+    ("policy.yaml", "review_at: high", "reveiw_at: high", "unknown gate setting"),
+    ("model.yaml", "assumptions:", "asumptions:", "unknown top-level key"),
+])
+def test_untrustworthy_gate_inputs_give_no_verdict(pr, file, old, new, needle, capsys):
+    base, head = pr
+    p = base / ".tsumikai" / file
+    p.write_text(p.read_text().replace(old, new, 1))
+    assert main(["check", "--repo", str(head), "--base-dir", str(base), "--junit", str(JUNIT)]) == 3
+    assert needle in capsys.readouterr().err
+
+
+def test_missing_scanner_input_and_usage_errors_are_errors(pr):
+    base, head = pr
+    assert main(["check", "--repo", str(head), "--base-dir", str(base), "--findings", "/nonexistent.sarif"]) == 3
+    with pytest.raises(SystemExit) as e:
+        main(["check", "--no-such-flag"])
+    assert e.value.code == 3                                    # argparse's default 2 would read as amber
+
+
+# --------------------------------------------------------- developer commands
+
+def test_validate_reports_file_and_field(pr, capsys):
+    _, head = pr
+    assert main(["validate", "--repo", str(head), "--today", "2026-12-11"]) == 0
+    (head / ".tsumikai/exceptions.yaml").write_text("exceptions:\n  - fingerprint: nope\n    expires: someday\n")
+    m = head / ".tsumikai/model.yaml"
+    m.write_text(m.read_text().replace("control: CTL-RATE-LIMIT", "control: CTL-RATELIMIT"))
+    assert main(["validate", "--repo", str(head), "--today", "2026-12-11"]) == 1
+    out = capsys.readouterr().out
+    assert "assumptions[0].control" in out and "exceptions[0].fingerprint" in out
+
+
+def test_explain_coverage_and_controls(pr, capsys):
+    base, head = pr
+    append(head / "app/main.py", NEW_ROUTE)
+    fp = item(check(base, head), "Cross-tenant")["fingerprint"]
+    scope = ["--repo", str(head), "--base-dir", str(base), "--junit", str(JUNIT)]
+    assert main(["explain", fp[:9]] + scope) == 0
+    out = capsys.readouterr().out
+    assert "Clears when" in out and "Until it is fixed" in out and "CWE-639" in out
+    assert main(["explain", "TSM-000000000000"] + scope) == 1
+    capsys.readouterr()
+    assert main(["coverage"] + scope) == 0
+    out = capsys.readouterr().out
+    assert "route:GET /exports/{export_id}/download" in out and "Bound tests: 3" in out
+    assert main(["controls"]) == 0 and main(["controls", "ctl-authz"]) == 0
+    assert "CWE-862" in capsys.readouterr().out
+
+
+def test_a_confirmed_failure_and_a_missing_obligation_are_both_reported_under_red(pr, tmp_path):
+    base, head = pr
+    append(head / "app/main.py", NEW_ROUTE)                                  # tenant isolation: no evidence
+    junit = tmp_path / "junit.xml"
+    junit.write_text(JUNIT.read_text().replace(
+        'name="test_delete_tenant_denies_unprivileged_user" time="0.01"/>',
+        'name="test_delete_tenant_denies_unprivileged_user"><failure>assert 200 == 403</failure></testcase>'))
+    r = check(base, head, junit=junit)
+    levels = [g["level"] for g in r["gate_items"]]
+    assert r["verdict"] == "red" and levels[0] == "block" and "review" in levels   # the failure comes first
+
+
+# ------------------------------------------- parsed is not the same as understood
+
+DJANGO_URLS = "from django.urls import path\nfrom . import views\n\nurlpatterns = [path('exports/<int:pk>/', views.export)]\n"
+DJANGO_VIEW = "from django.http import JsonResponse\n\ndef export(request, pk):\n    return JsonResponse({})\n"
+
+
+def test_django_files_are_a_visible_gap_not_a_silent_pass(pr, capsys):
+    base, head = pr
+    (head / "billing").mkdir()
+    (head / "billing/urls.py").write_text(DJANGO_URLS)
+    (head / "billing/views.py").write_text(DJANGO_VIEW)
+    r = check(base, head)
+    gaps = {g["where"]: g["reason"] for g in r["coverage"]["gaps"]}
+    assert r["verdict"] == "amber" and set(gaps) == {"billing/urls.py", "billing/views.py"}
+    assert "Django" in gaps["billing/views.py"] and "read without error" in gaps["billing/views.py"]
+    cap = next(c for c in r["capabilities"] if c["component"] == "Django")
+    assert cap["state"] == "unsupported"
+    assert check(base, head, reviewed_by="@acme/appsec")["verdict"] == "green"      # a person looked
+    # the framework stays visible on every later run, even when the change does not touch it
+    shutil.copytree(head / "billing", base / "billing")
+    append(head / "README.md", "docs\n")
+    r = check(base, head)
+    assert r["verdict"] == "green" and any(c["state"] == "unsupported" for c in r["capabilities"])
+    assert "UNSUPPORTED" in report.markdown(r) and "not analysed: Django" in report.console(r)
+
+
+def test_unsupported_frameworks_in_pattern_languages_are_flagged(tmp_path):
+    (tmp_path / "server.ts").write_text("import { ApolloServer } from '@apollo/server';\nnew ApolloServer({});\n")
+    (tmp_path / "svc.go").write_text('package main\nimport "google.golang.org/grpc"\nfunc main() { grpc.NewServer() }\n')
+    (tmp_path / "ok.go").write_text('package main\nimport "fmt"\nfunc main() { fmt.Println() }\n')
+    t = DirTree(str(tmp_path))
+    r = engine.run(t, None, engine.load_config(t, None, TODAY, None))
+    assert {g["where"] for g in r["coverage"]["gaps"]} == {"server.ts", "svc.go"}
+    assert {c["component"] for c in r["capabilities"] if c["state"] == "unsupported"} == {"GraphQL", "gRPC"}
+
+
+def test_openapi_is_reconciled_with_code_not_trusted(pr):
+    base, head = pr
+    spec = ("openapi: 3.0.0\npaths:\n  /exports:\n    post: {operationId: create}\n"
+            "  /reports:\n    get: {operationId: reports}\n")
+    for d in (base, head):
+        (d / "openapi.yaml").write_text(spec)
+    append(head / "app/main.py", NEW_ROUTE)                                  # in code, not in the contract
+    r = check(base, head)
+    c = r["contract"]
+    assert c["correlated"] == ["route:POST /exports"] and c["unimplemented"] == ["route:GET /reports"]
+    assert "route:GET /exports/{export_id}/download" in c["undocumented"]
+    assert any("not declared in the OpenAPI contract" in n and "/download" in n for n in r["notes"])
+    assert next(x for x in r["capabilities"] if x["component"] == "OpenAPI contract")["state"] == "inventory_only"
+
+
+# ------------------------------------------------------------ security impact
+
+def test_impact_separates_direct_edits_from_routes_reached_through_changed_code(pr, capsys):
+    base, head = pr
+    repo_py = head / "app/repo.py"                                       # no route file is edited for this
+    repo_py.write_text(repo_py.read_text().replace(
+        "def get_export(export_id, tenant_id):\n    ...", "def get_export(export_id, tenant_id):\n    return None"))
+    append(head / "app/main.py", NEW_ROUTE)
+    r = check(base, head)
+    i = r["impact"]
+    assert i["routes_added"] == ["GET /exports/{export_id}/download"]
+    assert i["routes_changed_directly"] == []
+    hit = {x["route"]: x["via"] for x in i["routes_affected_indirectly"]}
+    assert "get_export" in hit["GET /exports/{export_id}"]
+    assert i["controls_outstanding"] >= 1 and i["controls_verified"] >= 1
+    assert "Security impact of this change" in report.markdown(r)
+    scope = ["--repo", str(head), "--base-dir", str(base), "--junit", str(JUNIT)]
+    assert main(["impact"] + scope) == 0
+    assert "via get_export" in capsys.readouterr().out
+
+
+def test_many_findings_with_one_root_cause_are_one_line(pr):
+    base, head = pr
+    extra = "".join(f'\n\n@app.get("/exports/{{export_id}}/part{n}")\ndef part{n}(export_id: str, '
+                    f'user=Depends(get_current_user)):\n    return repo.get_export(export_id, tenant_id=None)\n'
+                    for n in range(4))
+    append(head / "app/main.py", extra)
+    r = check(base, head)
+    assert len([g for g in r["gate_items"] if g["control"] == "CTL-TENANT-ISOLATION"]) == 4     # all kept, with IDs
+    assert "CTL-TENANT-ISOLATION on 4 elements" in report.console(r)
+    assert "**CTL-TENANT-ISOLATION on 4 elements**" in report.markdown(r)
+
+
+def test_doctor_and_untracked_files(tmp_path, capsys):
+    repo, run = _git_repo(tmp_path)
+    assert main(["doctor", "--repo", str(repo)]) == 0
+    out = capsys.readouterr().out
+    assert "fastapi routes: supported" in out and "3 of 3 required control tests are bound" in out
+    (repo / "billing.py").write_text(DJANGO_VIEW)                    # not staged
+    assert main(["check", "--repo", str(repo), "--full", "--junit", str(JUNIT)]) == 0
+    assert main(["check", "--repo", str(repo), "--full", "--junit", str(JUNIT), "--format", "markdown"]) == 0
+    assert "1 untracked file(s) were not evaluated (billing.py)" in capsys.readouterr().out
+    run("add", "-A")
+    assert main(["doctor", "--repo", str(repo)]) == 1
+    assert "Django: UNSUPPORTED" in capsys.readouterr().out
+
+
+# --------------------------------------------------------- control composition
+
+COMPOSED = """
+controls:
+  CTL-STREAM-DELIVERY:
+    name: Stream the export through the service
+    enforce: The service reads the object with its own credentials and streams it to the verified caller.
+    acceptance: ["The storage location is never sent to the client."]
+    stride: [Information disclosure]
+  CTL-SCOPED-LINK:
+    name: Deliver through a short-lived link scoped to one object
+    enforce: The link names one object, expires within minutes and is issued only after the ownership check.
+    acceptance: ["A link for tenant A's export cannot fetch tenant B's.", "An expired link is refused."]
+invariants:
+  - id: INV-DELIVERY
+    statement: An export file reaches only members of the tenant that owns it.
+    applies_to: ["/exports*", "app/worker.py"]
+    severity: critical
+    required_controls:
+      all_of:
+        - CTL-TENANT-ISOLATION
+        - any_of: [CTL-STREAM-DELIVERY, CTL-SCOPED-LINK]
+"""
+
+
+def _composed(pr, tmp_path, *bound, model=COMPOSED):
+    """bound: (control, outcome) pairs, each a test bound to the invariant with that JUnit outcome."""
+    base, head = pr
+    cases = ""
+    for d in (base, head):
+        append(d / ".tsumikai/model.yaml", model)
+        (d / "app/worker.py").write_text("def run_once():\n    return None\n")
+    for control, outcome in bound:
+        name = "test_inv_" + control.lower().replace("-", "_")
+        for d in (base, head):
+            append(d / "tests/test_exports.py", f'\n\n@pytest.mark.tsumikai(control="{control}", '
+                   f'element="invariant:INV-DELIVERY")\ndef {name}(client):\n    assert client\n')
+        body = {"passed": "/>", "failed": "><failure/></testcase>", "skipped": "><skipped/></testcase>"}[outcome]
+        cases += f'<testcase classname="tests.test_exports" name="{name}"{body}'
+    (head / "app/worker.py").write_text("def run_once():\n    return 'changed'\n")       # the flow changed
+    r = check(base, head, junit=junit_with(tmp_path, cases) if cases else JUNIT)
+    return r, {t["rule_id"]: t for t in r["threats"] if t["element_id"] == "invariant:INV-DELIVERY"}
+
+
+GROUP = "TM-INVARIANT/any_of(CTL-SCOPED-LINK,CTL-STREAM-DELIVERY)"
+
+
+def test_one_alternative_with_its_own_passing_test_meets_an_any_of(pr, tmp_path):
+    r, t = _composed(pr, tmp_path, ("CTL-TENANT-ISOLATION", "passed"), ("CTL-SCOPED-LINK", "passed"))
+    assert r["verdict"] == "green" and set(t) == {"TM-INVARIANT/CTL-TENANT-ISOLATION", GROUP}
+    assert t[GROUP]["status"] == "verified" and t[GROUP]["requires"] == "any one of CTL-STREAM-DELIVERY, CTL-SCOPED-LINK"
+    assert any("proven for CTL-SCOPED-LINK" in e["detail"] for e in t[GROUP]["evidence"])
+
+
+def test_a_met_alternative_never_hides_a_missing_member_of_the_all_of(pr, tmp_path):
+    r, t = _composed(pr, tmp_path, ("CTL-STREAM-DELIVERY", "passed"))
+    assert r["verdict"] == "amber" and t[GROUP]["status"] == "verified"
+    assert t["TM-INVARIANT/CTL-TENANT-ISOLATION"]["disposition"] == "review"
+    assert [g["control"] for g in r["gate_items"]] == ["CTL-TENANT-ISOLATION"]
+
+
+def test_an_any_of_with_no_proven_alternative_is_amber_and_lists_them(pr, tmp_path):
+    r, t = _composed(pr, tmp_path, ("CTL-TENANT-ISOLATION", "passed"), ("CTL-SCOPED-LINK", "skipped"))
+    g = t[GROUP]
+    assert r["verdict"] == "amber" and g["status"] == "not_evidenced" and g["disposition"] == "review"
+    assert g["control_id"] == "CTL-SCOPED-LINK"                       # the alternative the team has started on
+    assert [a["control"] for a in g["remediation"]["alternatives"]] == ["CTL-STREAM-DELIVERY", "CTL-SCOPED-LINK"]
+    assert "any one of CTL-STREAM-DELIVERY, CTL-SCOPED-LINK" in g["remediation"]["clears"]
+    assert "**Requirement.** any one of" in report.markdown(r) and "Requirement: any one of" in report.explain(g, r)
+
+
+def test_a_failing_alternative_is_not_outvoted_by_a_passing_one(pr, tmp_path):
+    r, t = _composed(pr, tmp_path, ("CTL-TENANT-ISOLATION", "passed"), ("CTL-STREAM-DELIVERY", "passed"),
+                     ("CTL-SCOPED-LINK", "failed"))
+    assert r["verdict"] == "red" and t[GROUP]["status"] == "failed" and t[GROUP]["control_id"] == "CTL-SCOPED-LINK"
+    assert any("not outvoted" in e["detail"] for e in t[GROUP]["evidence"])
+
+
+def test_nested_groups_and_the_list_form_keep_their_meaning(pr, tmp_path):
+    nested = COMPOSED.replace("        - any_of: [CTL-STREAM-DELIVERY, CTL-SCOPED-LINK]",
+                              "        - any_of:\n            - CTL-STREAM-DELIVERY\n"
+                              "            - all_of: [CTL-SCOPED-LINK, CTL-AUDIT]")
+    rule = "TM-INVARIANT/any_of(CTL-STREAM-DELIVERY,all_of(CTL-AUDIT,CTL-SCOPED-LINK))"
+    r, t = _composed(pr, tmp_path, ("CTL-TENANT-ISOLATION", "passed"), ("CTL-SCOPED-LINK", "passed"), model=nested)
+    assert t[rule]["status"] == "not_evidenced"                       # the inner all_of is half met
+    assert t[rule]["requires"] == "any one of CTL-STREAM-DELIVERY, (all of CTL-SCOPED-LINK, CTL-AUDIT)"
+    assert compose.obligations(compose.parse(["CTL-A", {"all_of": ["CTL-B", {"any_of": ["CTL-C", "CTL-D"]}]}])) == [
+        ("ctl", "CTL-A"), ("ctl", "CTL-B"), ("any_of", [("ctl", "CTL-C"), ("ctl", "CTL-D")])]
+    # the original list form is an all_of with the same threat IDs as before composition existed
+    assert fingerprint("exports-api", "invariant:INV-TENANT-001", "TM-INVARIANT/CTL-TENANT-ISOLATION") in {
+        t["fingerprint"] for t in check(*_invariant(pr))["threats"]}
+
+
+@pytest.mark.parametrize("bad, message", [
+    ("required_controls: {any_of: []}", "any_of needs a non-empty list"),
+    ("required_controls: {one_of: [CTL-AUTHN]}", "exactly one key, all_of or any_of"),
+    ("required_controls: {all_of: [CTL-AUTHN], any_of: [CTL-AUDIT]}", "exactly one key"),
+    ("required_controls: {any_of: [CTL-AUTHN, CTL-NOPE]}", "`CTL-NOPE` is not a control"),
+])
+def test_malformed_compositions_are_input_errors(tmp_path, bad, message):
+    (tmp_path / ".tsumikai").mkdir()
+    (tmp_path / ".tsumikai/model.yaml").write_text(
+        "service: {name: s}\ninvariants:\n  - id: I\n    statement: s\n    applies_to: ['/x']\n    " + bad + "\n")
+    t = DirTree(str(tmp_path))
+    errors, _ = validate.check(engine.load_config(t, None, TODAY, None))
+    assert any(message in m for _, _, m in errors), errors
+
+
+def test_model_defined_controls_are_validated_and_listed(tmp_path, capsys):
+    (tmp_path / ".tsumikai").mkdir()
+    model = tmp_path / ".tsumikai/model.yaml"
+    model.write_text("service: {name: s}\ncontrols:\n  CTL-AUTHN: {name: mine, enforce: x}\n"
+                     "  ctl-lower: {name: n, enforce: e, acceptance: [a]}\n  CTL-NEW: {name: n, colour: red}\n")
+    t = DirTree(str(tmp_path))
+    errors = [f"{f}: {m}" for _, f, m in validate.check(engine.load_config(t, None, TODAY, None))[0]]
+    assert any("controls.CTL-AUTHN: is a built-in control" in e for e in errors)
+    assert any("controls.ctl-lower: a control ID is CTL-" in e for e in errors)
+    assert any("controls.CTL-NEW.colour: unknown key" in e for e in errors)
+    assert any("controls.CTL-NEW.enforce: missing" in e for e in errors)
+    model.write_text("service: {name: s}\n" + COMPOSED)
+    assert validate.check(engine.load_config(DirTree(str(tmp_path)), None, TODAY, None)) == ([], [])
+    assert main(["controls", "--repo", str(tmp_path)]) == 0
+    assert "CTL-SCOPED-LINK" in capsys.readouterr().out
+    assert main(["controls", "CTL-SCOPED-LINK", "--repo", str(tmp_path)]) == 0
+    assert "Defined in .tsumikai/model.yaml" in capsys.readouterr().out

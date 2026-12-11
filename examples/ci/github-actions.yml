@@ -1,0 +1,40 @@
+# GitHub Actions. Copy into the service repository as .github/workflows/threat-model.yml and make
+# "threat-model" a required status check on the default branch.
+#
+# Trust notes:
+#   - `pull_request` (never `pull_request_target`): PR code runs with a read-only token and no secrets.
+#   - The gate policy is read from the base revision, and .tsumikai/ should be covered by CODEOWNERS.
+#   - The job always reports, including for low-risk changes, so a required check never hangs. GitHub
+#     treats a skipped required check as passing, so do not add path filters or job-level `if:` here.
+#   - Exit codes: 0 green, 1 red, 2 amber, 3 no verdict (the run itself failed). All but 0 fail the job.
+#   - `merge_group` evaluates the merge candidate when you use a merge queue.
+name: threat-model
+on:
+  pull_request:
+  merge_group:
+permissions:
+  contents: read
+jobs:
+  threat-model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # the merge base must be reachable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Evidence is produced in the same job, from the same checkout, so it is bound to this revision.
+      - run: pip install -r requirements-dev.txt
+      - id: tests
+        run: pytest --junitxml=junit.xml
+        continue-on-error: true     # a failing control test must reach the gate, which turns it red
+      - uses: your-org/tsumikai@<commit-sha>
+        with:
+          # base is detected from the pull request; set it for merge queues
+          base: ${{ github.event.merge_group.base_sha }}
+          junit: junit.xml
+          advisory: "true"          # start in advisory mode; switch to "false" once decisions are trusted
+      # The gate only judges tests bound to controls. Any other test failure must still fail the job.
+      - if: always() && steps.tests.outcome == 'failure'
+        run: echo "pytest failed; see the tests step" && exit 1

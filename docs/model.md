@@ -1,0 +1,231 @@
+# Service model and risk ownership
+
+**For:** service owners, curators and approvers. **You will:** decide what to record in `.tsumikai/`,
+and who reviews each part.
+
+The generated files in `.tsumikai/` are the starting point. `tsumikai init` scaffolds them with every
+field commented, and `tsumikai validate` checks them. Field-by-field detail is in the
+[reference](reference.md#configuration).
+
+[← Documentation index](README.md)
+
+## Who reviews each input?
+
+| File | Read from | What the reviewer checks |
+|---|---|---|
+| `model.yaml` | Target branch | The service owner verifies assets, sensitivity, tenancy, privileged and public routes, external enforcement, conventions, invariants and exclusions against the actual architecture. |
+| `policy.yaml` | Target branch, always | Security and platform owners agree which controls are mandatory, which exposures are allowed and which changes block delivery. |
+| `exceptions.yaml` | Target branch | The risk approver verifies the exact threat, environment, reason, duration, owner and compensating control. |
+| `baseline.yaml` | Target branch | The curator checks the issue existed before the feature, still has the same risk, and has an accountable owner and due date. |
+
+### A change cannot approve itself
+
+"Target branch" means the merge base of the change with its target. A change may edit these files, but
+the edits are **proposals**: the report lists them under "Proposed, not applied" and they take effect
+once merged. So an exception, a new exclusion or a public-route approval is merged by its owners first,
+in its own change, before a feature can rely on it.
+
+Treat any edit that reduces scrutiny with particular care: broadening a public route, changing a
+convention, narrowing scope, lowering a sensitivity, extending an expiry, or adding debt.
+
+The change's own copy is used in exactly three cases:
+
+| Case | Why |
+|---|---|
+| `--full` review | There is no base. Run it on the default branch, where the files are already merged. |
+| First adoption | The target branch has no `.tsumikai/` yet. The report says so; review the proposed files in that change. |
+| Policy `inputs_from: head-if-codeowners` on the target branch, CODEOWNERS there covers `.tsumikai/`, **and** the pipeline passes `--inputs-approved-by` | For teams that want an exception approved in the same change. A CODEOWNERS pattern names reviewers; it does not show that one approved this revision, and tsumikai does not ask your Git host. The pipeline verifies the approval and attests it. The policy itself still comes from the target branch. |
+
+The baseline never hides anything in a change review. There, "already existed" is computed by analysing
+the target branch itself. `baseline.yaml` adds an owner and a due date.
+
+## Build the smallest useful service model
+
+Record the following with the team. The example describes the exports service in business terms.
+
+| Decision | Where in `model.yaml` | Example |
+|---|---|---|
+| Owner and purpose | `service.name`, `owners`, `purpose` | The Exports team provides downloadable customer reports. A senior developer curates the model. |
+| Exposure and tenancy | `service.exposure`, `multi_tenant`, `default_sensitivity` | Internet-facing and multi-tenant. |
+| Asset and boundary | `assets[]`: `sensitivity`, `tenant_scoped`, `routes`, `resources` | Reports contain private customer data. Tenant membership and export permission determine access. |
+| Privileged and public routes | `routes.privileged`, `routes.expensive`, `routes.public[]` | `/admin/*` is privileged. `GET /health` is public, approved by AppSec with a reason. |
+| How controls look in this codebase | `conventions.<name>.markers` | Authentication is `get_current_user` or `require_role`. |
+| External control | `assumptions[]` | The gateway authenticates requests. Record the scope, who confirmed it and the next review date. |
+| Business invariant | `invariants[]` | An export belongs to one tenant throughout creation, processing and download. |
+| Coverage limits | `scope.ignore` | Paths the owners assert are out of scope, each with a reason in the review. |
+
+Actors and data flows are not fields in the model. tsumikai extracts routes, cloud resources and
+workflows from code, and does not derive queues, workers or trust boundaries. Capture a cross-component
+flow as an invariant.
+
+When changing a shared middleware component or repository function, identify every dependent route,
+worker and service. tsumikai does this for Python code it can follow by import; anywhere else, list the
+components in an invariant, or widen the review to the owning service.
+
+## Invariants
+
+A route-level check cannot see what happens after the handler returns. An invariant states a property
+that must hold across components and names what it spans.
+
+```yaml
+invariants:
+  - id: INV-TENANT-001
+    statement: An export belongs to exactly one tenant through creation, processing and download.
+    applies_to: ["/exports*", "app/worker.py", "app/storage/*.py"]
+    required_controls: [CTL-TENANT-ISOLATION]
+    severity: critical
+    owner: "@exports-team"
+```
+
+| Field | Meaning |
+|---|---|
+| `applies_to` | Route globs (starting with `/`, or `METHOD /path`) and file globs. This is the owners' statement of what the flow includes; keep it current. |
+| `required_controls` | Each needs a passing test **bound to the invariant itself**. Tests on a single route do not count, because they do not show the property survives the hand-offs. A list means all of them; see [Combining controls](#combining-controls) for alternatives. |
+| `severity` | `low`, `medium`, `high` or `critical`. Defaults to `high`. |
+
+Bind the end-to-end test like this:
+
+```python
+@pytest.mark.tsumikai(control="CTL-TENANT-ISOLATION", element="invariant:INV-TENANT-001")
+def test_export_keeps_its_tenant_end_to_end(client, worker, storage): ...
+```
+
+In other languages: `// tsumikai: verifies CTL-TENANT-ISOLATION on invariant:INV-TENANT-001`.
+
+How it gates:
+
+- A change to any listed route or file marks the invariant as changed. An unverified invariant then holds
+  the change (amber), even when no route was touched.
+- A failing invariant test is red.
+- An unverified invariant whose flow is untouched is debt, like any existing gap.
+
+Other invariants worth recording: a revoked user loses access to resources already issued; a user cannot
+approve their own privileged request; a payment is processed once per transaction; a background job
+keeps the tenant context of the request that started it.
+
+## Combining controls
+
+Some requirements are met by several controls together, and some by any one of several designs.
+`required_controls` accepts both, nested as deeply as needed.
+
+```yaml
+invariants:
+  - id: INV-DELIVERY
+    statement: An export file reaches only members of the tenant that owns it.
+    applies_to: ["/exports*", "app/worker.py"]
+    severity: critical
+    required_controls:
+      all_of:
+        - CTL-TENANT-ISOLATION
+        - any_of: [CTL-STREAM-DELIVERY, CTL-SCOPED-LINK]
+```
+
+| Form | Meaning |
+|---|---|
+| `[CTL-A, CTL-B]` | All of them. The original form; nothing changes for existing models. |
+| `{all_of: [...]}` | Every member is required. |
+| `{any_of: [...]}` | One member is enough. |
+
+A group is always spelt out as `all_of` or `any_of`, so there is no precedence to remember.
+
+How a composed requirement is judged:
+
+- **Each member of the outer `all_of` is its own obligation**, with its own threat ID and its own line in
+  the report. A satisfied alternative never hides a missing control beside it: in the example, proving
+  the delivery design does not excuse an unproven `CTL-TENANT-ISOLATION`.
+- **Each control counts only through its own passing test**, bound to that control on the invariant. A
+  test for one alternative is not evidence for another.
+- **A failing test is never outvoted.** If the test bound to one alternative fails, the requirement is
+  red even when another alternative passes. Fix it, or remove the binding if that control is no longer
+  how the requirement is met.
+- **An `any_of` with nothing proven is amber**, and the report lists every alternative with what it must
+  enforce.
+
+A simple control keeps the threat ID it always had. A group's ID is derived from the controls it names,
+so reordering them changes nothing, and adding or removing an alternative gives a new ID: an exception
+granted for the old requirement does not carry over to a different one.
+
+### Defining your own controls
+
+Alternatives are usually specific to your design, so the model can define controls beside the built-in
+catalogue.
+
+```yaml
+controls:
+  CTL-SCOPED-LINK:
+    name: Deliver through a short-lived link scoped to one object
+    enforce: The link names one object, expires within minutes and is issued only after the ownership check.
+    acceptance:
+      - A link for tenant A's export cannot fetch tenant B's.
+      - An expired link is refused.
+    stride: [Information disclosure]
+    cwe: CWE-639
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `name`, `enforce` | Yes | What the control is, and what it must do. Shown in the report. |
+| `acceptance` | Recommended | What a bound test should assert. |
+| `stride`, `cwe`, `mitigation`, `residual`, `test` | No | Shown with the remediation. |
+
+The ID is `CTL-` followed by upper-case letters, digits and hyphens, and cannot reuse a built-in ID. Like
+the rest of the model, these definitions are read from the target branch. A control defined here is
+evidence only through a passing test bound to it on an invariant: it has no code markers, and the
+route rules do not use it. `tsumikai controls` lists it with the built-in ones.
+
+## Keep four different records distinct
+
+| Record | Use it when | What ends it |
+|---|---|---|
+| **Assumption** | Another component enforces a control. Record scope, who confirmed it and a `review_by` date. | The date passes: it stops counting as evidence until re-confirmed. Or the design changes, or the control moves. |
+| **Baseline debt** | A reviewed problem already exists and policy permits the team to track it separately. | The issue is fixed, or a change removes its control, raises its severity, or touches its flow. Escalate overdue work. |
+| **Risk exception** | An authorised person temporarily accepts a specific residual risk under policy. | It expires, or the environment does not match. The underlying result then decides the colour again. |
+| **False positive** | Review shows the tool's claim is incorrect for this case. | There is no separate record type: use an exception with that reason, so it is visible and revisited at expiry. |
+
+An assumption cannot stand in for a mandatory control's test.
+
+Policy `existing_debt` decides how old, unrecorded problems are treated:
+
+| Value | Effect |
+|---|---|
+| `advisory` (default) | Listed as debt. Never holds a change. |
+| `baseline-only` | Holds a change (amber) unless the item is in the reviewed baseline on the target branch. |
+| `gate` | Treated like a new threat. |
+
+## Strict conventions
+
+`strict: true` on a convention says "this marker is our required way of doing it". A handler without it
+is a **convention breach**. That is a fact about your rule, not proof that the security property fails,
+because another implementation may enforce it.
+
+- A passing bound test verifies the control, strict or not.
+- Without one, the breach is red by default. Set `convention_breach: review` in policy to make it amber.
+
+## Roles
+
+| Role | Responsibility |
+|---|---|
+| Developer | Addresses threats, implements controls and binds the tests. |
+| Threat model curator | Keeps `model.yaml` true, triages every `potential-tm-update`, reviews the baseline. |
+| Service or product owner | States the business rules that become invariants and public-route approvals. |
+| AppSec engineer | Owns policy and the control catalogue; approves exceptions with the risk owner. |
+| Platform engineer | Keeps the pipeline trustworthy: pinned tool, fresh evidence, attested approvals. |
+| Risk owner | Approves time-boxed exceptions. |
+
+## Approval checklist
+
+- Verify the decision against the exact candidate and target environment. Record the approver and an
+  evidence link.
+- Review the behaviour of any `strict: true` convention. A missing marker is a breach of the convention
+  even where another implementation enforces the property.
+- Inspect new exclusions and changes to data sensitivity or tenancy. Record the rationale, scope and who
+  accepted the change.
+- Revisit assumptions, invariants and exceptions after an architectural change, incident, evidence expiry
+  or change to their supporting control.
+- Assign a curator to triage `potential-tm-update` items. Close each with a reviewed model update or a
+  recorded explanation of why the existing model covers the change.
+
+See the [review templates](templates.md) and the
+[Autodesk Continuous Threat Modeling Handbook](https://github.com/Autodesk/continuous-threat-modeling/blob/master/Continuous_Threat_Modeling_Handbook.md).
+
+**Next:** [Reference: configuration](reference.md#configuration) · [CI and deployment runbook](ci.md)

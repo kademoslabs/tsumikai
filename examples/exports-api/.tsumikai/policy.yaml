@@ -1,0 +1,31 @@
+# The gate policy. tsumikai always reads this from the BASE revision, so a change cannot relax its own gate.
+version: 1
+gate:
+  block_at: high            # confirmed new/worsened residual risk at or above this severity => RED
+  review_at: high           # unresolved (no evidence) new/worsened risk at or above this => AMBER
+  amber_blocks: true        # amber holds the merge until evidence, approval or an exception arrives
+  # Threats that were already open before the change:
+  #   advisory        listed as debt, never hold the change
+  #   baseline-only   hold the change (amber) unless recorded in the reviewed baseline.yaml on the target branch
+  #   gate            treated like new threats
+  existing_debt: advisory
+  # A handler lacks a marker the model declares strict, and no passing bound test verifies the control.
+  # That breaks your convention; it does not prove the control fails. block => RED, review => AMBER.
+  convention_breach: block
+  coverage_gaps: review     # review | advisory
+  # Where the model, exceptions and baseline are read from:
+  #   base                 the target branch. A change's own edits to them are proposals, not inputs.
+  #   head-if-codeowners   the change itself, but only when CODEOWNERS on the target branch covers
+  #                        .tsumikai/ AND the pipeline passes --inputs-approved-by after verifying with the
+  #                        Git host that a code owner approved this revision. A CODEOWNERS pattern alone
+  #                        names reviewers; it does not show that review happened.
+  inputs_from: base
+  reopen_on_change: true    # an existing open threat re-enters the gate when its handler (or code it calls) changes
+# Controls that need a passing bound test on every revision where they apply. Keep this list short.
+mandatory_controls: [CTL-TENANT-ISOLATION, CTL-AUTHZ, CTL-DATA-EXPOSURE]
+allowed_public_ports: [80, 443]
+debt_due_days: {critical: 7, high: 30, medium: 90, low: 180}
+evidence:
+  require_revision: false   # true: ignore JUnit files that do not name the revision they came from
+external_findings:
+  trusted: []               # "tool/rule" globs whose findings may block without triage, e.g. ["semgrep/sql-injection*"]

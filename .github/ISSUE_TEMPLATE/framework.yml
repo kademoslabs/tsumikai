@@ -1,0 +1,57 @@
+name: Contribute a framework example
+description: Show one route, middleware, test binding or infrastructure pattern that needs coverage.
+title: "[Coverage] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An example alone is a useful contribution. Use a tiny public or synthetic example.
+        Run `tsumikai coverage` on the example first: it shows what was and was not recognised.
+        Report sensitive security issues privately, as described in SECURITY.md.
+  - type: input
+    id: stack
+    attributes:
+      label: Language, framework and versions
+      placeholder: "Django 5.2, Python 3.12"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part needs work?
+      options:
+        - Route inventory or prefix resolution
+        - Middleware or shared controls
+        - Test identity or result binding
+        - Infrastructure or CI configuration
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Minimal example
+      description: Include file names, relevant declarations and how the parts connect. Keep the example independent of private services.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should tsumikai recognise?
+      description: List the expected operations, controls, evidence or explicit gaps. Identify anything that needs runtime confirmation.
+    validations:
+      required: true
+  - type: textarea
+    id: comparison
+    attributes:
+      label: Similar case with a different expected result
+      description: A second example helps distinguish the framework pattern from an unrelated construct.
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you like to help with a follow-up?
+      options:
+        - I can review the example
+        - I can write a test
+        - I can work on the implementation
+        - I am sharing the example only

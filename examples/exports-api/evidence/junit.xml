@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sample evidence for the example. In CI, pytest writes this file for the revision under review. -->
+<testsuites><testsuite name="pytest" tests="3" failures="0" errors="0" skipped="0">
+  <testcase classname="tests.test_exports" name="test_get_export_denies_other_tenant" time="0.01"/>
+  <testcase classname="tests.test_exports" name="test_create_export_is_scoped_to_callers_tenant" time="0.01"/>
+  <testcase classname="tests.test_exports" name="test_delete_tenant_denies_unprivileged_user" time="0.01"/>
+</testsuite></testsuites>

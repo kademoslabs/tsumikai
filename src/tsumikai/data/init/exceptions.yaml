@@ -1,0 +1,9 @@
+# Time-boxed risk acceptances. Each binds to one threat fingerprint (from the report) and expires on its own.
+exceptions: []
+#  - fingerprint: TSM-XXXXXXXXXXXX
+#    environments: ["staging"]        # or ["*"]
+#    reason: "Why the risk is acceptable for now."
+#    compensating_control: "What limits the risk meanwhile."
+#    owner: "@team-that-will-fix-it"
+#    approved_by: "@security-lead"
+#    expires: 2027-01-31

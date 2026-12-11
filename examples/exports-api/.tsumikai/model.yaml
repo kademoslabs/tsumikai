@@ -1,0 +1,48 @@
+version: 1
+
+service:
+  name: exports-api
+  owners: ["@acme/exports-team"]
+  purpose: "Lets a tenant's members create and download data exports."
+  exposure: internet
+  multi_tenant: true
+  default_sensitivity: internal
+
+assets:
+  - id: tenant-exports
+    sensitivity: restricted
+    tenant_scoped: true
+    exposure: private
+    routes: ["/exports*"]
+    resources: ["aws_s3_bucket.exports"]
+  - id: admin-plane
+    sensitivity: restricted
+    tenant_scoped: false          # admin routes legitimately act across tenants
+    routes: ["/admin/*"]
+
+routes:
+  privileged: ["/admin/*"]
+  expensive: ["POST /exports"]
+  public:
+    - route: "GET /health"
+      approved_by: "@acme/appsec"
+      reason: "liveness probe, returns no data"
+
+conventions:
+  authentication:   {markers: [get_current_user, require_role]}
+  authorization:    {markers: [require_role]}
+  tenant_isolation: {markers: [tenant_scope]}
+  audit_logging:    {markers: [audit_log]}
+  rate_limiting:    {markers: [limiter.limit]}
+  input_validation: {markers: [validate_body]}
+
+assumptions:
+  - id: gateway-rate-limit-health
+    control: CTL-RATE-LIMIT
+    scope: ["GET /health"]
+    statement: "The load balancer rate-limits /health per source IP."
+    confirmed_by: "@acme/platform"
+    review_by: 2027-06-30
+
+scope:
+  ignore: ["evidence/**"]
