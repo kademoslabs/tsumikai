@@ -686,6 +686,20 @@ def test_metadata_evidence_cannot_satisfy_the_download_operation(pr):
     assert _tenant_gate_item(r, METADATA) is None
 
 
+def test_a_download_operation_with_no_test_bound_stays_unresolved(pr):
+    base, head = _download(pr, test="")        # the route exists; nobody wrote a test for it
+    r = check(base, head)
+    assert not [b for b in r["bindings"] if b["target"] == DOWNLOAD]
+    assert _tenant_threat(r, METADATA)["status"] == "verified"   # a passing metadata test changes nothing here
+    download = _tenant_threat(r, DOWNLOAD)
+    assert (download["status"], r["verdict"]) == ("unverified", "amber")
+    assert any("(none bound)" in e["detail"] for e in download["evidence"])
+    g = _tenant_gate_item(r, DOWNLOAD)
+    assert g["level"] == "review" and g["reason"] == "mandatory control lacks passing evidence for this revision"
+    assert 'route="GET /exports/{export_id}/download"' in g["clears"]      # says which test to write
+    assert _tenant_gate_item(r, METADATA) is None
+
+
 @pytest.mark.parametrize("case,status,verdict", [
     ("", "verified", "green"),
     ("<failure/>", "failed", "red"),
