@@ -15,6 +15,7 @@ from tsumikai.model import fingerprint
 from tsumikai.trees import DirTree
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "exports-api"
+GO_ROOT = Path(__file__).parent.parent / "examples" / "go-root-package"
 TODAY = dt.date(2026, 12, 11)
 
 NEW_ROUTE = '''
@@ -522,6 +523,26 @@ def test_go_service_end_to_end_with_comment_bound_test(tmp_path):
     j = tmp_path / "go.xml"
     j.write_text('<testsuite><testcase classname="github.com/acme/go-svc/api" name="TestExportDeniesOtherTenant"/></testsuite>')
     assert check(base, head, junit=j)["verdict"] == "green"
+
+
+def test_go_root_package_test_needs_explicit_junit_binding(tmp_path):
+    root = tmp_path / "go-root-package"
+    shutil.copytree(GO_ROOT, root)
+    t = DirTree(str(root))
+    cfg = engine.load_config(t, None, TODAY, None)
+    errors, _ = validate.check(cfg)
+    assert not errors, errors
+    matched = engine.run(t, None, cfg, head_sha="abc1234",
+                         junit_paths=[str(root / "evidence" / "junit.xml")])
+    assert matched["verdict"] == "green"
+    assert [(b["control"], b["target"], b["outcome"]) for b in matched["bindings"]] == [
+        ("CTL-TENANT-ISOLATION", "route:GET /api/exports/{id}", "passed")]
+    unmatched = engine.run(t, None, cfg, head_sha="abc1234",
+                           junit_paths=[str(root / "evidence" / "unmatched-junit.xml")])
+    assert unmatched["verdict"] == "amber"
+    assert [b["outcome"] for b in unmatched["bindings"]] == ["not-run"]
+    assert any("no JUnit result matched" in n and "example.com/exportsvc::TestExportDeniesOtherTenant" in n
+               for n in unmatched["notes"])
 
 
 def test_route_known_only_from_an_api_contract_needs_proof(pr):

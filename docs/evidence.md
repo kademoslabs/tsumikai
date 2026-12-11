@@ -68,7 +68,8 @@ below.
 | Location | And the testcase must come from the same file. Its `file` attribute is the test's path; or, with no `file` attribute, its `classname` contains the test file's stem as a segment, or ends with the test file's directory (Go packages). |
 | Location, pytest | For a pytest marker, `classname` must be the test's module path, plus the class for a test method. A same-named method on another class is a different test. |
 
-Go tests in a module's root package have no directory to match on. Bind them with `junit=`.
+Go tests in a module's root package have no directory to match on. Bind them with `junit=` — see the
+[worked Go root-package example](go-root-package.md).
 
 ## Outcomes
 

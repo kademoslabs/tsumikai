@@ -1,0 +1,22 @@
+version: 1
+
+service:
+  name: go-root-package
+  owners: ["@acme/exports-team"]
+  purpose: "Minimal Go service used to show how a root-package test is bound to a control."
+  exposure: internet
+  multi_tenant: true
+  default_sensitivity: internal
+
+assets:
+  - id: exports
+    sensitivity: restricted
+    tenant_scoped: true
+    routes: ["/api/exports*"]
+
+conventions:
+  authentication:   {markers: [AuthRequired]}
+  tenant_isolation: {markers: [TenantScope]}
+
+scope:
+  ignore: ["evidence/**"]
