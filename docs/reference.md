@@ -40,7 +40,7 @@ or detected, `explain` and `coverage` review the whole repository.
 | `--base REF` | Git ref of the target. The merge base with it is used. Default: detected from the CI environment, or `TSUMIKAI_BASE`. |
 | `--base-dir DIR` | A directory snapshot to compare against. No git needed. |
 | `--full` | Review the whole repository. Everything not in the baseline counts as new. |
-| `--head REF` | Git ref to evaluate. Default: the working tree (tracked files only). |
+| `--head REF` | Git ref to evaluate. Default: the working tree (tracked files only; see [which files a local assessment reads](getting-started.md#which-files-a-local-assessment-reads)). |
 | `--revision LABEL` | Revision to bind the decision to. Default: git `HEAD`. |
 | `--environment NAME` | Target environment for a deployment gate. Applies only exceptions valid for it. |
 

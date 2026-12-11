@@ -146,6 +146,10 @@ python -m pytest --junitxml=junit.xml
 tsumikai check --base origin/main --junit junit.xml
 ```
 
+Staging matters: a local assessment reads tracked files only. A new file stays out until `git add`, and
+`tsumikai doctor` lists any untracked files it will not evaluate. Staging includes the file but does not
+approve it. See [Which files a local assessment reads](docs/getting-started.md#which-files-a-local-assessment-reads).
+
 **4. Clear an amber result** by binding a test to the control and the route:
 
 ```python
@@ -273,6 +277,9 @@ The ones that matter most before you rely on a green:
 
 - **Static analysis shows a control is applied, not that its logic is right.** That is why the mandatory
   controls need a passing test.
+- **A local assessment reads tracked files only.** Uncommitted edits to tracked files are included, but a
+  new file is not part of the working-tree snapshot until you stage it with `git add`. Staging makes it
+  visible, not approved. [Details](docs/getting-started.md#which-files-a-local-assessment-reads).
 - **Outside Python, extractors read one file at a time.** A router mounted or protected in another file
   is not seen. The usual result is an amber asking for a test.
 - **There is no data-flow graph.** Queues, workers and trust boundaries are not derived from code. Record
