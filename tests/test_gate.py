@@ -658,6 +658,55 @@ def _download(pr, test=NEW_ROUTE_TEST):
     return base, head
 
 
+METADATA = "route:GET /exports/{export_id}"
+DOWNLOAD = "route:GET /exports/{export_id}/download"
+TENANT = "CTL-TENANT-ISOLATION"
+
+
+def _tenant_threat(r, element):
+    return next(t for t in r["threats"] if t["element_id"] == element and t["control_id"] == TENANT)
+
+
+def _tenant_gate_item(r, element):
+    return next((g for g in r["gate_items"]
+                 if g.get("element") == element and g.get("control") == TENANT), None)
+
+
+def test_metadata_evidence_cannot_satisfy_the_download_operation(pr):
+    base, head = _download(pr)                 # both operations exist in the head fixture
+    r = check(base, head)                      # the JUnit evidence only covers the metadata test
+    assert _tenant_threat(r, METADATA)["status"] == "verified"
+    assert _tenant_threat(r, DOWNLOAD)["status"] == "unverified"
+    assert r["verdict"] == "amber"
+    targets = {b["target"] for b in r["bindings"] if b["control"] == TENANT
+               and b["test"] in ("test_get_export_denies_other_tenant", "test_download_denies_other_tenant")}
+    assert targets == {METADATA, DOWNLOAD}     # each operation has its own binding identity
+    g = _tenant_gate_item(r, DOWNLOAD)
+    assert g["level"] == "review" and g["reason"] == "mandatory control lacks passing evidence for this revision"
+    assert _tenant_gate_item(r, METADATA) is None
+
+
+@pytest.mark.parametrize("case,status,verdict", [
+    ("", "verified", "green"),
+    ("<failure/>", "failed", "red"),
+    ("<skipped/>", "unverified", "amber"),
+])
+def test_download_evidence_is_evaluated_only_for_the_download_operation(pr, tmp_path, case, status, verdict):
+    base, head = _download(pr)
+    r = check(base, head, junit=junit_with(tmp_path, DL % case))
+    assert _tenant_threat(r, METADATA)["status"] == "verified"   # metadata keeps its own passing evidence
+    download = _tenant_threat(r, DOWNLOAD)
+    assert (download["status"], download["severity"], r["verdict"]) == (status, "critical", verdict)
+    g = _tenant_gate_item(r, DOWNLOAD)
+    if verdict == "green":
+        assert g is None
+    elif verdict == "red":
+        assert g["level"] == "block" and g["reason"] == "the verification test for this control failed on this revision"
+    else:
+        assert g["level"] == "review" and g["reason"] == "mandatory control lacks passing evidence for this revision"
+    assert _tenant_gate_item(r, METADATA) is None
+
+
 def test_fixture_error_is_unverified_not_a_failed_control(pr, tmp_path):
     base, head = _download(pr)
     r = check(base, head, junit=junit_with(tmp_path, DL % "<error/>"))
