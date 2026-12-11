@@ -1,6 +1,7 @@
 # Tsumikai
 
 ![CircleCI](https://img.shields.io/circleci/build/github/kademoslabs/tsumikai)
+[![Action integration](https://github.com/kademoslabs/tsumikai/actions/workflows/integration.yml/badge.svg)](https://github.com/kademoslabs/tsumikai/actions/workflows/integration.yml)
 [![License](https://img.shields.io/github/license/kademoslabs/tsumikai)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![Threat model: STRIDE](https://img.shields.io/badge/threat%20model-STRIDE-informational)](docs/reference.md#threat-rules)
@@ -180,6 +181,11 @@ Ready-to-copy configurations: [CircleCI](examples/ci/circleci.yml) and
 [`action.yml`](action.yml). Start in advisory mode (`--advisory`) and switch to enforcing once the team
 trusts the decisions.
 
+The Action is exercised end to end on GitHub-hosted runners by the
+[action integration workflow](https://github.com/kademoslabs/tsumikai/actions/workflows/integration.yml),
+with the reproducible scenarios and expected job conclusions in
+[the integration suite](integration/README.md).
+
 Recipes for each CI system, the deployment gate and scheduled reviews:
 [CI and deployment runbook](docs/ci.md).
 
@@ -264,6 +270,7 @@ to the Claude API**, so it runs only when you invoke it.
 | Look up a flag, a setting, a rule or the JSON output | [Reference](docs/reference.md) |
 | Check whether my stack is supported | [Supported stacks and limits](docs/supported-stacks.md) |
 | Maintain tsumikai | [Acceptance scenarios](docs/scenarios.md) |
+| Run the Action integration suite | [Action integration](integration/README.md) |
 
 Index: [docs/README.md](docs/README.md).
 

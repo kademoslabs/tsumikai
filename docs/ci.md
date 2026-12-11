@@ -6,7 +6,9 @@ deployment gate and a scheduled review, on any CI system.
 tsumikai is a command-line program. Nothing in it is specific to one CI product. Ready-to-copy
 configurations are in [`examples/ci/`](../examples/ci): [CircleCI](../examples/ci/circleci.yml) and
 [GitHub Actions](../examples/ci/github-actions.yml), which uses the composite action in
-[`action.yml`](../action.yml).
+[`action.yml`](../action.yml). The Action's own reproducible scenarios, advisory/enforcement checks,
+expected job conclusions and troubleshooting are in
+[Action integration](../integration/README.md).
 
 [← Documentation index](README.md)
 
@@ -184,7 +186,8 @@ exit "$tests"
 ```
 
 **GitHub Actions** uses the composite action. Its outputs are `execution` (`complete` or `error`),
-`verdict` and `tm_update_needed`.
+`verdict` and `tm_update_needed`. The integration suite exercises the composite Action on GitHub-hosted
+runners in both advisory and enforcement modes; see [Action integration](../integration/README.md).
 
 ## Ownership and approvals
 

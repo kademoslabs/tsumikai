@@ -1,0 +1,60 @@
+# External-style consumer workflow for the published tsumikai Action.
+# Copy this file into a service repository as .github/workflows/threat-model.yml.
+#
+# The job is deliberately unprivileged: `pull_request` (never `pull_request_target`), a read-only token,
+# no secrets, and the candidate checkout is never given deployment credentials. The Action installs the
+# pinned tsumikai revision and evaluates the checked-out candidate. Evidence is produced in the same job
+# from the same checkout, and the JUnit suite names the checked-out revision.
+#
+# Exit behaviour: tsumikai exits 0 green, 1 red, 2 amber, 3 no verdict. A completed decision in advisory
+# mode exits 0 but the report and outputs still carry the real verdict. Exit 3 always fails the job.
+#
+# GitHub treats a skipped required check as success. Do not add path filters or a job-level `if:` to the
+# assess job. `merge_group` is handled so the actual merge candidate is evaluated when a merge queue is
+# enabled; the base input uses the merge group base SHA, while pull requests detect GITHUB_BASE_REF.
+name: threat-model
+on:
+  pull_request:
+  merge_group:
+permissions:
+  contents: read
+concurrency:
+  group: threat-model-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  assess:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                 # the merge base with the target branch must be reachable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Produce evidence bound to this checkout
+        id: tests
+        continue-on-error: true          # a failed control test must reach the gate, which turns red
+        run: pytest --junitxml=junit.xml
+      - name: Threat-model gate
+        id: gate
+        uses: kademoslabs/tsumikai@<commit-sha>   # pin the Action independently of the candidate
+        with:
+          base: ${{ github.event.merge_group.base_sha }}
+          junit: junit.xml
+          advisory: "true"               # start advisory; switch to "false" when decisions are trusted
+      - name: Upload the readable report and restricted decision
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: threat-model-${{ github.run_id }}
+          path: |
+            tsumikai-report.md
+            tsumikai-decision.json
+          retention-days: 14
+      # tsumikai judges only tests bound to controls. Preserve any other test failure.
+      - name: Preserve the test step's own failure
+        if: always() && steps.tests.outcome == 'failure'
+        run: echo "pytest failed; see the tests step" && exit 1
