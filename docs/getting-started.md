@@ -16,6 +16,7 @@ Keep the tool checkout separate from the application. This example assumes sibli
 `tsumikai` and `exports-api`, and a shell starting in their parent.
 
 ```bash
+git clone https://github.com/kademoslabs/tsumikai.git
 python -m venv .venv
 source .venv/bin/activate          # PowerShell: .venv\Scripts\Activate.ps1
 python -m pip install ./tsumikai

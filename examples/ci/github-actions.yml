@@ -1,4 +1,4 @@
-# Copy into the service repository as .github/workflows/threat-model.yml and make
+# GitHub Actions. Copy into the service repository as .github/workflows/threat-model.yml and make
 # "threat-model" a required status check on the default branch.
 #
 # Trust notes:

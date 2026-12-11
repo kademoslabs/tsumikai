@@ -414,6 +414,14 @@ def _remediation(t: Threat, el: Element | None, elements: dict, cfg: Config) -> 
         r["test_lang"] = ""
         r["clears"] = (f"A test bound to {t.control_id} on `{el.id}` passes in the JUnit evidence for this revision"
                        + (" (the failing one passes)." if t.status == "failed" else "."))
+        if t.alternatives:
+            cat = cfg.catalog["controls"]
+            r["requires"] = t.requires
+            r["alternatives"] = [{"control": a, "name": cat[a]["name"], "enforce": cat[a]["enforce"],
+                                  "acceptance": cat[a]["acceptance"]} for a in t.alternatives if a in cat]
+            r["clears"] = (f"Passing tests bound to `{el.id}` in the JUnit evidence for this revision satisfy: "
+                           f"{t.requires}. Each control counts only through its own bound test"
+                           + ("; the failing test must pass or its binding be removed." if t.status == "failed" else "."))
         r["exception"] = (f"Or: a time-boxed exception for `{t.fingerprint}` in {DIR}/exceptions.yaml, merged to "
                           "the base branch first, with approver, owner, reason and expiry.")
         return r
@@ -481,7 +489,7 @@ def _decide(t: Threat, cfg: Config) -> tuple[str, str]:
                               "(policy existing_debt: baseline-only)")
         return "debt", ("present before this change; in the reviewed baseline" if t.fingerprint in cfg.baseline
                         else "present before this change; not yet in a reviewed baseline")
-    mandatory = t.control_id in cfg.mandatory
+    mandatory = t.control_id in cfg.mandatory or any(c in cfg.mandatory for c in t.alternatives)
     sev = sev_rank(t.severity)
     if t.confidence == "confirmed":
         if t.status == "failed":
@@ -827,6 +835,6 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
         "exception_problems": expired,
         "ctm": {"tm_update_needed": needs_update,
                 "checklist": [{"control": c, **cfg.catalog["controls"][c]["checklist"]} for c in triggered
-                              if c in cfg.catalog["controls"]]},
+                              if "checklist" in cfg.catalog["controls"].get(c, {})]},
         "notes": notes,
     }

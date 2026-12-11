@@ -21,7 +21,7 @@ Commands, exit codes, configuration, threat rules and the JSON output.
 | `tsumikai explain <TSM-ID>` | One threat: why it was raised, the evidence considered, the bound tests, and what clears it. A unique prefix of the ID is enough. |
 | `tsumikai coverage` | Files analysed and not analysed, each element's controls with their status, categories ruled out and why, and every bound test. |
 | `tsumikai validate [--repo DIR]` | Check the `.tsumikai/` files in the working tree. Exits 1 if there are errors. |
-| `tsumikai controls [ID]` | List the control catalogue, or show one control. |
+| `tsumikai controls [ID] [--repo DIR]` | List the control catalogue, including controls the repository's model defines, or show one control. |
 | `tsumikai story [--control ID]…` | Print security acceptance criteria for story refinement. |
 | `tsumikai baseline [--repo DIR] [--junit FILE]…` | Write `.tsumikai/baseline.yaml` from today's open threats. |
 | `tsumikai init [--repo DIR]` | Scaffold `.tsumikai/`. Keeps files that exist. |
@@ -98,7 +98,8 @@ rather than fall back to a default.
 | `routes.public[]` | list | `route`, `approved_by`, `reason`. Without `approved_by` the route must still authenticate. |
 | `conventions.<name>` | map | `markers` (names recognised as the control), `strict` (bool), `example` (snippet shown in remediation). Names: `authentication`, `authorization`, `tenant_isolation`, `audit_logging`, `rate_limiting`, `input_validation`. |
 | `assumptions[]` | list | `id`, `control`, `scope` (route globs), `statement`, `confirmed_by`, `review_by` (date). |
-| `invariants[]` | list | `id`, `statement`, `applies_to`, `required_controls`, `severity`, `owner`. See [Invariants](model.md#invariants). |
+| `invariants[]` | list | `id`, `statement`, `applies_to`, `required_controls`, `severity`, `owner`. `required_controls` is a list of control IDs (all required) or nested `all_of` / `any_of` groups. See [Invariants](model.md#invariants) and [Combining controls](model.md#combining-controls). |
+| `controls.<CTL-ID>` | map | Controls defined by this repository: `name` and `enforce` (required), `acceptance`, `stride`, `cwe`, `mitigation`, `residual`, `test`. Cannot redefine a built-in control. See [Defining your own controls](model.md#defining-your-own-controls). |
 | `scope.ignore` | globs | Paths owners assert are out of scope. |
 
 ### `policy.yaml`
@@ -160,6 +161,7 @@ For each route the report lists every category, either as a threat or with the r
 | Rule | Raised when |
 |---|---|
 | `TM-INVARIANT/<control>` | A model invariant has no passing test bound to it for that control. |
+| `TM-INVARIANT/any_of(<controls>)` | A composed requirement on an invariant is not met: none of the alternatives has a passing bound test, or one of them has a failing test. Nested groups appear the same way, for example `any_of(CTL-A,all_of(CTL-B,CTL-C))`. |
 | `SHARED-CONTROL-CHANGED` | The implementation of a function the model names as a control marker changed, and routes that rely on it lack a passing bound test. |
 | `TF-PUBLIC-STORE` | A storage bucket or container allows public access, or its public-access safeguard is off. |
 | `TF-PUBLIC-DB` | A database is publicly accessible or accepts connections from any address. |

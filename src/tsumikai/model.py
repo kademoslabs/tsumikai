@@ -73,6 +73,8 @@ class Threat:
     exception: dict | None = None
     remediation: dict | None = None
     debt: dict | None = None
+    requires: str = ""                               # composed requirement in words, e.g. "any one of CTL-A, CTL-B"
+    alternatives: list = field(default_factory=list)  # every control named by a composed requirement
 
     @property
     def open(self) -> bool:

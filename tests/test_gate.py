@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from tsumikai import engine, report, validate
+from tsumikai import compose, engine, report, validate
 from tsumikai.cli import detect_base, main
 from tsumikai.evidence import Junit, comment_bindings
 from tsumikai.extract_iac import Expr, parse_hcl
+from tsumikai.model import fingerprint
 from tsumikai.trees import DirTree
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "exports-api"
@@ -1006,3 +1007,130 @@ def test_doctor_and_untracked_files(tmp_path, capsys):
     run("add", "-A")
     assert main(["doctor", "--repo", str(repo)]) == 1
     assert "Django: UNSUPPORTED" in capsys.readouterr().out
+
+
+# --------------------------------------------------------- control composition
+
+COMPOSED = """
+controls:
+  CTL-STREAM-DELIVERY:
+    name: Stream the export through the service
+    enforce: The service reads the object with its own credentials and streams it to the verified caller.
+    acceptance: ["The storage location is never sent to the client."]
+    stride: [Information disclosure]
+  CTL-SCOPED-LINK:
+    name: Deliver through a short-lived link scoped to one object
+    enforce: The link names one object, expires within minutes and is issued only after the ownership check.
+    acceptance: ["A link for tenant A's export cannot fetch tenant B's.", "An expired link is refused."]
+invariants:
+  - id: INV-DELIVERY
+    statement: An export file reaches only members of the tenant that owns it.
+    applies_to: ["/exports*", "app/worker.py"]
+    severity: critical
+    required_controls:
+      all_of:
+        - CTL-TENANT-ISOLATION
+        - any_of: [CTL-STREAM-DELIVERY, CTL-SCOPED-LINK]
+"""
+
+
+def _composed(pr, tmp_path, *bound, model=COMPOSED):
+    """bound: (control, outcome) pairs, each a test bound to the invariant with that JUnit outcome."""
+    base, head = pr
+    cases = ""
+    for d in (base, head):
+        append(d / ".tsumikai/model.yaml", model)
+        (d / "app/worker.py").write_text("def run_once():\n    return None\n")
+    for control, outcome in bound:
+        name = "test_inv_" + control.lower().replace("-", "_")
+        for d in (base, head):
+            append(d / "tests/test_exports.py", f'\n\n@pytest.mark.tsumikai(control="{control}", '
+                   f'element="invariant:INV-DELIVERY")\ndef {name}(client):\n    assert client\n')
+        body = {"passed": "/>", "failed": "><failure/></testcase>", "skipped": "><skipped/></testcase>"}[outcome]
+        cases += f'<testcase classname="tests.test_exports" name="{name}"{body}'
+    (head / "app/worker.py").write_text("def run_once():\n    return 'changed'\n")       # the flow changed
+    r = check(base, head, junit=junit_with(tmp_path, cases) if cases else JUNIT)
+    return r, {t["rule_id"]: t for t in r["threats"] if t["element_id"] == "invariant:INV-DELIVERY"}
+
+
+GROUP = "TM-INVARIANT/any_of(CTL-SCOPED-LINK,CTL-STREAM-DELIVERY)"
+
+
+def test_one_alternative_with_its_own_passing_test_meets_an_any_of(pr, tmp_path):
+    r, t = _composed(pr, tmp_path, ("CTL-TENANT-ISOLATION", "passed"), ("CTL-SCOPED-LINK", "passed"))
+    assert r["verdict"] == "green" and set(t) == {"TM-INVARIANT/CTL-TENANT-ISOLATION", GROUP}
+    assert t[GROUP]["status"] == "verified" and t[GROUP]["requires"] == "any one of CTL-STREAM-DELIVERY, CTL-SCOPED-LINK"
+    assert any("proven for CTL-SCOPED-LINK" in e["detail"] for e in t[GROUP]["evidence"])
+
+
+def test_a_met_alternative_never_hides_a_missing_member_of_the_all_of(pr, tmp_path):
+    r, t = _composed(pr, tmp_path, ("CTL-STREAM-DELIVERY", "passed"))
+    assert r["verdict"] == "amber" and t[GROUP]["status"] == "verified"
+    assert t["TM-INVARIANT/CTL-TENANT-ISOLATION"]["disposition"] == "review"
+    assert [g["control"] for g in r["gate_items"]] == ["CTL-TENANT-ISOLATION"]
+
+
+def test_an_any_of_with_no_proven_alternative_is_amber_and_lists_them(pr, tmp_path):
+    r, t = _composed(pr, tmp_path, ("CTL-TENANT-ISOLATION", "passed"), ("CTL-SCOPED-LINK", "skipped"))
+    g = t[GROUP]
+    assert r["verdict"] == "amber" and g["status"] == "not_evidenced" and g["disposition"] == "review"
+    assert g["control_id"] == "CTL-SCOPED-LINK"                       # the alternative the team has started on
+    assert [a["control"] for a in g["remediation"]["alternatives"]] == ["CTL-STREAM-DELIVERY", "CTL-SCOPED-LINK"]
+    assert "any one of CTL-STREAM-DELIVERY, CTL-SCOPED-LINK" in g["remediation"]["clears"]
+    assert "**Requirement.** any one of" in report.markdown(r) and "Requirement: any one of" in report.explain(g, r)
+
+
+def test_a_failing_alternative_is_not_outvoted_by_a_passing_one(pr, tmp_path):
+    r, t = _composed(pr, tmp_path, ("CTL-TENANT-ISOLATION", "passed"), ("CTL-STREAM-DELIVERY", "passed"),
+                     ("CTL-SCOPED-LINK", "failed"))
+    assert r["verdict"] == "red" and t[GROUP]["status"] == "failed" and t[GROUP]["control_id"] == "CTL-SCOPED-LINK"
+    assert any("not outvoted" in e["detail"] for e in t[GROUP]["evidence"])
+
+
+def test_nested_groups_and_the_list_form_keep_their_meaning(pr, tmp_path):
+    nested = COMPOSED.replace("        - any_of: [CTL-STREAM-DELIVERY, CTL-SCOPED-LINK]",
+                              "        - any_of:\n            - CTL-STREAM-DELIVERY\n"
+                              "            - all_of: [CTL-SCOPED-LINK, CTL-AUDIT]")
+    rule = "TM-INVARIANT/any_of(CTL-STREAM-DELIVERY,all_of(CTL-AUDIT,CTL-SCOPED-LINK))"
+    r, t = _composed(pr, tmp_path, ("CTL-TENANT-ISOLATION", "passed"), ("CTL-SCOPED-LINK", "passed"), model=nested)
+    assert t[rule]["status"] == "not_evidenced"                       # the inner all_of is half met
+    assert t[rule]["requires"] == "any one of CTL-STREAM-DELIVERY, (all of CTL-SCOPED-LINK, CTL-AUDIT)"
+    assert compose.obligations(compose.parse(["CTL-A", {"all_of": ["CTL-B", {"any_of": ["CTL-C", "CTL-D"]}]}])) == [
+        ("ctl", "CTL-A"), ("ctl", "CTL-B"), ("any_of", [("ctl", "CTL-C"), ("ctl", "CTL-D")])]
+    # the original list form is an all_of with the same threat IDs as before composition existed
+    assert fingerprint("exports-api", "invariant:INV-TENANT-001", "TM-INVARIANT/CTL-TENANT-ISOLATION") in {
+        t["fingerprint"] for t in check(*_invariant(pr))["threats"]}
+
+
+@pytest.mark.parametrize("bad, message", [
+    ("required_controls: {any_of: []}", "any_of needs a non-empty list"),
+    ("required_controls: {one_of: [CTL-AUTHN]}", "exactly one key, all_of or any_of"),
+    ("required_controls: {all_of: [CTL-AUTHN], any_of: [CTL-AUDIT]}", "exactly one key"),
+    ("required_controls: {any_of: [CTL-AUTHN, CTL-NOPE]}", "`CTL-NOPE` is not a control"),
+])
+def test_malformed_compositions_are_input_errors(tmp_path, bad, message):
+    (tmp_path / ".tsumikai").mkdir()
+    (tmp_path / ".tsumikai/model.yaml").write_text(
+        "service: {name: s}\ninvariants:\n  - id: I\n    statement: s\n    applies_to: ['/x']\n    " + bad + "\n")
+    t = DirTree(str(tmp_path))
+    errors, _ = validate.check(engine.load_config(t, None, TODAY, None))
+    assert any(message in m for _, _, m in errors), errors
+
+
+def test_model_defined_controls_are_validated_and_listed(tmp_path, capsys):
+    (tmp_path / ".tsumikai").mkdir()
+    model = tmp_path / ".tsumikai/model.yaml"
+    model.write_text("service: {name: s}\ncontrols:\n  CTL-AUTHN: {name: mine, enforce: x}\n"
+                     "  ctl-lower: {name: n, enforce: e, acceptance: [a]}\n  CTL-NEW: {name: n, colour: red}\n")
+    t = DirTree(str(tmp_path))
+    errors = [f"{f}: {m}" for _, f, m in validate.check(engine.load_config(t, None, TODAY, None))[0]]
+    assert any("controls.CTL-AUTHN: is a built-in control" in e for e in errors)
+    assert any("controls.ctl-lower: a control ID is CTL-" in e for e in errors)
+    assert any("controls.CTL-NEW.colour: unknown key" in e for e in errors)
+    assert any("controls.CTL-NEW.enforce: missing" in e for e in errors)
+    model.write_text("service: {name: s}\n" + COMPOSED)
+    assert validate.check(engine.load_config(DirTree(str(tmp_path)), None, TODAY, None)) == ([], [])
+    assert main(["controls", "--repo", str(tmp_path)]) == 0
+    assert "CTL-SCOPED-LINK" in capsys.readouterr().out
+    assert main(["controls", "CTL-SCOPED-LINK", "--repo", str(tmp_path)]) == 0
+    assert "Defined in .tsumikai/model.yaml" in capsys.readouterr().out

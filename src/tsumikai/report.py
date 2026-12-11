@@ -97,14 +97,22 @@ def explain(t: dict, r: dict) -> str:
          f"  where      {t['file']}:{t['line']}" if t["line"] else f"  where      {t['file']}",
          "", "What can go wrong", f"  {t['scenario']}", f"  {t['impact']}", "", "Evidence considered"]
     o += [f"  [{e['state']}] {e['detail']}" + (f"  ({e['source']})" if e["source"] else "") for e in t["evidence"]] or ["  none"]
-    tests = [b for b in r["bindings"] if b["target"] == t["element_id"] and b["control"] == t["control_id"]]
-    o += ["", "Tests bound to this control on this element"]
-    o += [f"  {b['test']} ({b['where']}): {b['outcome']}" for b in tests] or ["  none"]
+    wanted = t.get("alternatives") or [t["control_id"]]
+    tests = [b for b in r["bindings"] if b["target"] == t["element_id"] and b["control"] in wanted]
+    if t.get("requires"):
+        o += ["", f"Requirement: {t['requires']}", "Tests bound to those controls on this element"]
+        o += [f"  {b['control']}: {b['test']} ({b['where']}): {b['outcome']}" for b in tests] or ["  none"]
+    else:
+        o += ["", "Tests bound to this control on this element"]
+        o += [f"  {b['test']} ({b['where']}): {b['outcome']}" for b in tests] or ["  none"]
     if t.get("exception"):
         e = t["exception"]
         o += ["", f"Accepted by exception: {e['approved_by']}, owner {e['owner']}, until {e['expires']}. {e['reason']}"]
     if m:
         o += ["", f"What to do: {m['control']} {m['name']}", f"  {m['enforce']}"]
+        if m.get("alternatives"):
+            o += [f"  The requirement is: {m['requires']}. The controls it names:"]
+            o += [f"    {x['control']}  {x['name']}" for x in m["alternatives"]]
         if m.get("reference"):
             o.append(f"  {m['reference']}")
         if m.get("mitigation"):
@@ -258,6 +266,12 @@ def markdown(r: dict) -> str:
               + (f" ({m['cwe']})" if m.get("cwe") else "") + "</summary>", "",
               f"**Scenario.** {t['scenario']}  ", f"**Impact.** {t['impact']}  ",
               f"**Where.** `{m['where']}`  ", f"**The control must.** {m['enforce']}", ""]
+        if m.get("alternatives"):
+            o += [f"**Requirement.** {m['requires']}. Each control counts only through its own passing bound "
+                  "test; a failing test is never outvoted by an alternative.", "",
+                  "| Control | What it must enforce |", "|---|---|"]
+            o += [f"| `{x['control']}` {_cell(x['name'])} | {_cell(x['enforce'])} |" for x in m["alternatives"]]
+            o.append("")
         if m.get("note"):
             o += [f"> {m['note']}", ""]
         if m.get("reference"):

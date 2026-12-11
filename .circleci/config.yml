@@ -1,0 +1,57 @@
+# CI for tsumikai itself: the test suite on every supported Python, then the packaged example end to end.
+version: 2.1
+
+jobs:
+  test:
+    parameters:
+      python:
+        type: string
+    docker:
+      - image: cimg/python:<< parameters.python >>
+    steps:
+      - checkout
+      - run:
+          name: Install
+          command: python -m pip install -e ".[dev]"
+      - run:
+          name: Test
+          command: |
+            mkdir -p test-results
+            python -m pytest --junitxml=test-results/junit.xml
+      - store_test_results:
+          path: test-results
+
+  example:
+    docker:
+      - image: cimg/python:3.12
+    steps:
+      - checkout
+      - run:
+          name: Install as a user would
+          command: python -m pip install .
+      - run:
+          name: The example service must be green with its evidence
+          command: |
+            tsumikai validate --repo examples/exports-api
+            tsumikai check --repo examples/exports-api --full \
+              --junit examples/exports-api/evidence/junit.xml \
+              --report tsumikai-report.md --json tsumikai-decision.json
+      - run:
+          name: The example service must be amber without evidence
+          command: |
+            code=0
+            tsumikai check --repo examples/exports-api --full || code=$?
+            test "$code" -eq 2
+      - store_artifacts:
+          path: tsumikai-report.md
+      - store_artifacts:
+          path: tsumikai-decision.json
+
+workflows:
+  ci:
+    jobs:
+      - test:
+          matrix:
+            parameters:
+              python: ["3.10", "3.11", "3.12", "3.13"]
+      - example

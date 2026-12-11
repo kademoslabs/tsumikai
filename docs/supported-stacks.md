@@ -106,8 +106,10 @@ framework; it does not close it.
 - **No data-flow graph.** tsumikai models routes, cloud resources, workflows and declared invariants. It
   does not derive queues, workers or trust boundaries from code. An invariant covers a cross-component
   flow only as far as its `applies_to` list and its end-to-end test go.
-- **One rule maps to one control.** Alternatives are expressed by listing several markers under one
-  convention, or by a passing bound test. There are no OWASP ASVS mappings.
+- **Each built-in route, cloud and workflow rule maps to one control.** Alternatives there are expressed
+  by listing several markers under one convention, or by a passing bound test. Composition
+  (`all_of` / `any_of`) and repository-defined controls apply to [invariants](model.md#combining-controls),
+  where evidence is a bound test. There are no conditional requirements and no OWASP ASVS mappings.
 
 **Not extracted**
 

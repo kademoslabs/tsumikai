@@ -10,6 +10,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from . import compose
 from .config import Config
 from .extract_iac import Expr
 from .model import SEVERITIES, Element, Evidence, Threat, fingerprint
@@ -37,10 +38,11 @@ class Ctx:
     unknowns: list = field(default_factory=list)  # (element_id, what could not be resolved)
 
     def add(self, el: Element, rule_id, stride, title, scenario, impact, severity, control, status,
-            confidence, evidence, prohibited=False, why=""):
+            confidence, evidence, prohibited=False, why="", requires="", alternatives=()):
         fp = fingerprint(self.cfg.name, el.id, rule_id)
         self.threats[fp] = Threat(rule_id, stride, title, el.id, el.file, el.line, scenario, impact, severity,
-                                  control, status, confidence, evidence, fp, prohibited)
+                                  control, status, confidence, evidence, fp, prohibited,
+                                  requires=requires, alternatives=list(alternatives))
         for cat in stride:
             self.matrix.setdefault(el.id, []).append(
                 {"category": cat, "rule": rule_id, "applicable": True, "reason": why or title, "status": status})
@@ -140,7 +142,10 @@ def control_state(ctx: Ctx, control: str, el: Element, extra_hit: str | None = N
 
 def invariant_rules(ctx: Ctx, el: Element):
     """A business invariant spans several components. Each required control needs its own passing test
-    bound to the invariant; tests on a single route do not show the property holds across the flow."""
+    bound to the invariant; tests on a single route do not show the property holds across the flow.
+
+    `required_controls` may compose controls (see compose.py). Each member of the outer all_of is one
+    obligation and one threat, so a satisfied alternative never hides a missing mandatory control."""
     inv, p = el.props["inv"], el.props
     stmt = " ".join(str(inv.get("statement") or inv.get("description") or "").split())
     el.facts.append((f"invariant: {stmt}", "owner-confirmed"))
@@ -148,19 +153,53 @@ def invariant_rules(ctx: Ctx, el: Element):
                      + ("" if p["routes"] or p["files"] else ": applies_to matches nothing in this repository"),
                      "observed" if p["routes"] or p["files"] else "unknown"))
     sev = inv.get("severity") if inv.get("severity") in SEVERITIES else "high"
-    for control in inv.get("required_controls") or []:
-        status, ev, bound = test_state(ctx, control, el)
-        if not status:
-            status = "not_evidenced"
-            ev.append(Evidence("missing", f"no passing test is bound to {control} on `{el.id}`"
-                               + (" (the bound test earned no credit)" if bound else "")))
-        cdef = ctx.cfg.catalog["controls"].get(control) or {}
-        ctx.add(el, f"TM-INVARIANT/{control}", list(inv.get("stride") or cdef.get("stride") or []),
-                f"Invariant {inv['id']} is not verified for {control}",
+    catalog = ctx.cfg.catalog["controls"]
+    for ob in compose.obligations(compose.parse(inv.get("required_controls"))):
+        controls, single = compose.leaves(ob), ob[0] == "ctl"
+        state, ev, bound_any = {}, [], []
+        for control in controls:
+            status, tev, bound = test_state(ctx, control, el)
+            state[control] = status or "not_evidenced"
+            if bound:
+                bound_any.append(control)
+            if single:
+                ev += tev
+                if not status:
+                    ev.append(Evidence("missing", f"no passing test is bound to {control} on `{el.id}`"
+                                       + (" (the bound test earned no credit)" if bound else "")))
+            else:
+                ev += [Evidence(e.state, e.detail.replace("this control", control), e.source) for e in tev]
+                if not bound:
+                    ev.append(Evidence("missing", f"no test is bound to {control} on `{el.id}`"))
+        status = compose.evaluate(ob, state.get)
+        requires = "" if single else compose.words(ob)
+        if not single:
+            met = [c for c in controls if state[c] == "verified"]
+            failed = [c for c in controls if state[c] == "failed"]
+            if status == "verified":
+                ev.append(Evidence("observed", f"requirement met ({requires}): proven for {', '.join(met)}"))
+            elif status == "failed":
+                ev.append(Evidence("missing", f"the test bound to {', '.join(failed)} failed. A failing control "
+                                   f"is not outvoted by an alternative ({requires}): fix it, or remove the "
+                                   "binding if that control is no longer how the requirement is met"))
+            else:
+                ev.append(Evidence("missing", f"requirement not met ({requires})"
+                                   + (f": so far only {', '.join(met)} is proven" if met else
+                                      ": none of these has a passing bound test")))
+        # the control to work on: one that failed, else one the team has started on, else the first written
+        lead = next((c for c in controls if state[c] == "failed"), None) or next(
+            (c for c in bound_any if state[c] != "verified"), None) or next(
+            (c for c in controls if state[c] != "verified"), controls[0])
+        stride = list(inv.get("stride") or [])
+        for c in ([] if stride else controls):
+            stride += [s for s in (catalog.get(c) or {}).get("stride") or [] if s not in stride]
+        ctx.add(el, f"TM-INVARIANT/{compose.key(ob)}", stride,
+                f"Invariant {inv['id']} is not verified for {requires or controls[0]}",
                 f"A change to any component in the flow ({', '.join((p['routes'] + p['files'])[:6]) or 'none matched'}) "
                 f"breaks: {stmt}", inv.get("impact") or "The business rule fails even though each route "
-                "passes its own checks.", sev, control, status,
-                "confirmed" if status in ("verified", "failed") else "unresolved", ev, why=stmt)
+                "passes its own checks.", sev, lead, status,
+                "confirmed" if status in ("verified", "failed") else "unresolved", ev, why=stmt,
+                requires=requires, alternatives=[] if single else controls)
 
 
 def route_rules(ctx: Ctx, el: Element):

@@ -1,5 +1,6 @@
-# The approved control catalogue. Each rule maps a threat to one control here; a model invariant can
-# require several controls together.
+# The approved control catalogue. Each rule maps a threat to one control here. A model invariant can
+# require several controls together or one of several alternatives (all_of / any_of), and a model can
+# define further controls under `controls`.
 # `mitigation` is a temporary risk reduction while the fix is made; `residual` is what the control does not cover.
 # Snippets are templates: $marker is the repository's own convention from .tsumikai/model.yaml,
 # so remediation follows the codebase's existing pattern instead of inventing a new one.

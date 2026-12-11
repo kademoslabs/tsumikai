@@ -71,6 +71,18 @@ Status: **Covered** (a test asserts it) · **Differs** (covered, with a delibera
 | Many findings share one root cause | One summary line; every item kept | `test_many_findings_with_one_root_cause_are_one_line` |
 | New files are not staged | Reported as not evaluated | `test_doctor_and_untracked_files` |
 
+## Added since: control composition
+
+| Scenario | Expected | Test |
+|---|---|---|
+| One alternative of an `any_of` has its own passing test | Requirement met | `test_one_alternative_with_its_own_passing_test_meets_an_any_of` |
+| An alternative is met but a control beside it in the `all_of` is not | Amber for the missing control only | `test_a_met_alternative_never_hides_a_missing_member_of_the_all_of` |
+| No alternative is proven | Amber, alternatives listed | `test_an_any_of_with_no_proven_alternative_is_amber_and_lists_them` |
+| One alternative fails while another passes | Red | `test_a_failing_alternative_is_not_outvoted_by_a_passing_one` |
+| Nested groups; the original list form | Same meaning and the same threat IDs as before | `test_nested_groups_and_the_list_form_keep_their_meaning` |
+| A malformed group, or an unknown control | Input error, no verdict | `test_malformed_compositions_are_input_errors` |
+| A repository defines its own controls | Validated and listed | `test_model_defined_controls_are_validated_and_listed` |
+
 ## Not in these scenarios, and not built
 
 - Data-flow graphs and trust boundaries derived from code (`tsumikai graph`).

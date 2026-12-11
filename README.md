@@ -1,5 +1,12 @@
 # tsumikai
 
+[![CircleCI](https://dl.circleci.com/status-badge/img/gh/kademoslabs/tsumikai/tree/main.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/kademoslabs/tsumikai/tree/main)
+[![License](https://img.shields.io/github/license/kademoslabs/tsumikai)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
+[![Threat model: STRIDE](https://img.shields.io/badge/threat%20model-STRIDE-informational)](docs/reference.md#threat-rules)
+[![Runs in any CI](https://img.shields.io/badge/runs%20in-any%20CI-success)](docs/ci.md)
+[![Contributions welcome](https://img.shields.io/badge/contributions-welcome-brightgreen)](CONTRIBUTING.md)
+
 **Continuous threat modelling for every pull request.**
 
 tsumikai finds the security-relevant changes in your code and infrastructure, applies STRIDE, checks each
@@ -44,7 +51,9 @@ problem can fail a build. Missing evidence asks for review. Nothing it cannot re
 - [Three rules worth knowing](#three-rules-worth-knowing)
 - [Documentation](#documentation)
 - [Limits](#limits)
-- [Development](#development)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
 
 ## What it does
 
@@ -94,11 +103,13 @@ More: [Reading and clearing a decision](docs/decisions.md).
 Requires Python 3.10 or later. Change reviews need git.
 
 ```bash
-git clone <this repository> tsumikai
 python -m venv .venv && source .venv/bin/activate
-python -m pip install ./tsumikai
+python -m pip install "git+https://github.com/kademoslabs/tsumikai.git"
 tsumikai --version
 ```
+
+In a pipeline, pin a tag or commit: `…/tsumikai.git@<tag-or-commit>`. To try the bundled example, clone
+the repository instead and run `python -m pip install .` inside it.
 
 ## Quick start
 
@@ -153,8 +164,8 @@ Full walkthrough: [First run and service onboarding](docs/getting-started.md).
 
 ## Use it in CI
 
-tsumikai detects the target branch on GitHub Actions, GitLab CI, Azure Pipelines, Bitbucket Pipelines,
-Jenkins, Buildkite, Drone and Woodpecker. Anywhere else, set `TSUMIKAI_BASE`.
+tsumikai detects the target branch on GitLab CI, GitHub Actions, Azure Pipelines, Bitbucket Pipelines,
+Jenkins, Buildkite, Drone and Woodpecker. Anywhere else, including CircleCI, set `TSUMIKAI_BASE`.
 
 ```sh
 git fetch origin main
@@ -164,9 +175,10 @@ if [ "$gate" -ne 0 ]; then exit "$gate"; fi
 exit "$tests"
 ```
 
-For GitHub there is a composite action ([`action.yml`](action.yml)) and an
-[example workflow](.github/workflows/threat-model.example.yml). Start with `advisory: "true"` and switch
-to enforcing once the team trusts the decisions.
+Ready-to-copy configurations: [CircleCI](examples/ci/circleci.yml) and
+[GitHub Actions](examples/ci/github-actions.yml), which uses the composite action in
+[`action.yml`](action.yml). Start in advisory mode (`--advisory`) and switch to enforcing once the team
+trusts the decisions.
 
 Recipes for each CI system, the deployment gate and scheduled reviews:
 [CI and deployment runbook](docs/ci.md).
@@ -196,7 +208,7 @@ commented.
 
 | File | Holds | Owner |
 |---|---|---|
-| `model.yaml` | Assets and sensitivity, tenancy, privileged and public routes, how your codebase implements each control, assumptions, business invariants, out-of-scope paths. | Service owner |
+| `model.yaml` | Assets and sensitivity, tenancy, privileged and public routes, how your codebase implements each control, assumptions, business invariants (which can require several controls together or one of several alternatives), your own controls, out-of-scope paths. | Service owner |
 | `policy.yaml` | Thresholds, mandatory controls, allowed public ports, trusted scanner rules. | Security and platform |
 | `exceptions.yaml` | Time-boxed risk acceptances: threat ID, approver, owner, reason, expiry, environments. | Risk approver |
 | `baseline.yaml` | Existing debt with an owner and a due date. | Curator |
@@ -235,7 +247,7 @@ and never red. [Details](docs/evidence.md#scanner-findings)
 
 `tsumikai hypothesize --out h.json` asks Claude for scenarios the rules may have missed on the changed
 elements, and `tsumikai check --hypotheses h.json` feeds them to the gate as hypotheses. It needs
-`pip install "./tsumikai[ai]"` and Anthropic credentials. It **sends excerpts of the changed source files
+`pip install "tsumikai[ai] @ git+https://github.com/kademoslabs/tsumikai.git"` and Anthropic credentials. It **sends excerpts of the changed source files
 to the Claude API**, so it runs only when you invoke it.
 
 ## Documentation
@@ -275,21 +287,27 @@ The ones that matter most before you rely on a green:
 The full list, including what has not yet been exercised:
 [Supported stacks and limits](docs/supported-stacks.md#limits).
 
-## Development
+## Contributing
+
+Contributions are welcome, and a small one is enough: an example of a framework pattern tsumikai misses,
+or a decision that was hard to act on. Start with [CONTRIBUTING.md](CONTRIBUTING.md), which says which
+single file each kind of change touches.
 
 ```bash
 python -m pip install -e ".[dev]"
 python -m pytest
 ```
 
-| Path | Contents |
-|---|---|
-| `tests/test_gate.py` | The specification: each test is one scenario and the result it must produce. |
-| `src/tsumikai/rules.py` | The threat rules. |
-| `src/tsumikai/data/controls.yaml` | The control catalogue: fixes, mitigations, acceptance criteria, test templates. |
-| `src/tsumikai/engine.py` | Extraction, comparison with the base, and the gate decision. |
-| `src/tsumikai/evidence.py` | Test bindings and the JUnit matching rule. |
-| `examples/exports-api/` | A small FastAPI service with a model, tests, Terraform and a workflow. |
+- [Report a confusing decision](https://github.com/kademoslabs/tsumikai/issues/new?template=decision.yml)
+- [Contribute a framework example](https://github.com/kademoslabs/tsumikai/issues/new?template=framework.yml)
+- [Acceptance scenarios](docs/scenarios.md): the gate's expected behaviour, mapped to the tests that
+  assert it
 
-When changing a rule, add a triggering case, a safe case, and a case where the evidence is incomplete.
-[Acceptance scenarios](docs/scenarios.md) maps the gate's expected behaviour to the tests that assert it.
+## Security
+
+Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md). That includes any way to
+obtain a green result that should not be green.
+
+## License
+
+[GNU General Public License v3.0](LICENSE).

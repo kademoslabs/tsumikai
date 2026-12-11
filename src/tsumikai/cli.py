@@ -48,7 +48,9 @@ def _trees(a, default_full: bool = False):
         if default_full:
             return head, None, sha
         raise RunError("could not tell what to compare against. Pass --base <ref>, --base-dir <dir> or "
-                       "--full, or set TSUMIKAI_BASE.")
+                       "--full, or set TSUMIKAI_BASE."
+                       + (" CircleCI does not tell a job its pull request's target branch: set TSUMIKAI_BASE "
+                          "to the default branch, for example origin/main." if os.environ.get("CIRCLECI") else ""))
     if not a.base:
         print(f"tsumikai: comparing against {ref} (from {source})", file=sys.stderr)
     try:
@@ -280,9 +282,11 @@ def cmd_doctor(a) -> int:
 
     print("\nEvidence")
     need = sorted({(t["control_id"], t["element_id"]) for t in r["threats"]
-                   if t["control_id"] in cfg.mandatory and t["element_id"].startswith(("route:", "invariant:"))})
+                   if (t["control_id"] in cfg.mandatory and t["element_id"].startswith("route:"))
+                   or t["element_id"].startswith("invariant:")})
     bound = {(b["control"], b["target"]) for b in r["bindings"]}
-    missing = [x for x in need if x not in bound]
+    alts = {(t["control_id"], t["element_id"]): t["alternatives"] for t in r["threats"] if t["alternatives"]}
+    missing = [(c, e) for c, e in need if not any((x, e) in bound for x in alts.get((c, e), [c]))]
     line("ok" if not missing else "warn", f"{len(need) - len(missing)} of {len(need)} required control tests are bound"
          + ("" if not missing else "; no test bound for: " + ", ".join(f"{c} on {e.split(':', 1)[1]}" for c, e in missing[:5])
             + ("…" if len(missing) > 5 else "")))
@@ -293,22 +297,40 @@ def cmd_doctor(a) -> int:
     return 1 if problems else 0
 
 
+def _catalogue(repo: str) -> dict:
+    """The built-in catalogue plus the controls this repository's model defines (working tree copy)."""
+    path = os.path.join(repo, DIR, "model.yaml")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        text = None
+    try:
+        return engine.Config(text, None, None, None, dt.date.today()).catalog["controls"]
+    except yaml.YAMLError:
+        return engine.Config(None, None, None, None, dt.date.today()).catalog["controls"]
+
+
 def cmd_controls(a) -> int:
-    cat = yaml.safe_load((DATA / "controls.yaml").read_text())["controls"]
+    cat = _catalogue(a.repo)
     if not a.id:
         for cid, c in cat.items():
-            print(f"{cid:22} {c.get('cwe', ''):8} {c['name']}")
+            print(f"{cid:22} {c.get('cwe', ''):8} {c['name']}" + (f"  (defined in {DIR}/model.yaml)" if c.get("custom") else ""))
         return 0
     c = cat.get(a.id.upper())
     if not c:
         print(f"`{a.id}` is not a control. Run `tsumikai controls` for the list.")
         return 1
-    print(f"{a.id.upper()}  {c['name']}\n  STRIDE: {', '.join(c.get('stride') or [])}   Weakness: {c.get('cwe', 'n/a')}"
-          f"\n  Recognised in code by the `{c.get('convention', 'n/a')}` convention in {DIR}/model.yaml\n"
+    how = (f"Defined in {DIR}/model.yaml. Counts only through a passing test bound to it on an invariant"
+           if c.get("custom") else
+           f"Recognised in code by the `{c.get('convention', 'n/a')}` convention in {DIR}/model.yaml")
+    print(f"{a.id.upper()}  {c['name']}\n  STRIDE: {', '.join(c.get('stride') or []) or 'n/a'}   Weakness: {c.get('cwe', 'n/a')}"
+          f"\n  {how}\n"
           f"\nThe control must\n  {c['enforce']}\n\nAcceptance criteria")
     for acc in c["acceptance"]:
         print(f"  - {acc}")
-    print(f"\nWhen it applies\n  If {c['checklist']['if']}, then {c['checklist']['then']}.")
+    if c.get("checklist"):
+        print(f"\nWhen it applies\n  If {c['checklist']['if']}, then {c['checklist']['then']}.")
     print(f"\nTemporary mitigation\n  {c.get('mitigation', 'n/a')}\n\nResidual risk\n  {c.get('residual', 'n/a')}")
     if c.get("test"):
         print("\nVerification test (template)\n" + "\n".join("  " + ln for ln in c["test"].rstrip().splitlines()))
@@ -453,6 +475,7 @@ def main(argv=None) -> int:
 
     k = sub.add_parser("controls", help="list the control catalogue, or show one control")
     k.add_argument("id", nargs="?", help="control ID, e.g. CTL-TENANT-ISOLATION")
+    k.add_argument("--repo", default=".", help="repository whose model may define its own controls")
     k.set_defaults(fn=cmd_controls)
 
     h = sub.add_parser("hypothesize", help="optional: ask Claude for threat scenarios the rules may have "

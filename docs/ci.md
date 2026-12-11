@@ -3,9 +3,10 @@
 **For:** DevOps and platform engineers. **You will:** wire tsumikai into a pull-request pipeline, a
 deployment gate and a scheduled review, on any CI system.
 
-tsumikai is a command-line program. Nothing in it is specific to one CI product. For GitHub, the wiring
-reference is [`action.yml`](../action.yml) and
-[`.github/workflows/threat-model.example.yml`](../.github/workflows/threat-model.example.yml).
+tsumikai is a command-line program. Nothing in it is specific to one CI product. Ready-to-copy
+configurations are in [`examples/ci/`](../examples/ci): [CircleCI](../examples/ci/circleci.yml) and
+[GitHub Actions](../examples/ci/github-actions.yml), which uses the composite action in
+[`action.yml`](../action.yml).
 
 [← Documentation index](README.md)
 
@@ -22,6 +23,7 @@ reference is [`action.yml`](../action.yml) and
 | CI system | Variable read for the target |
 |---|---|
 | Any | `TSUMIKAI_BASE` (takes precedence) |
+| CircleCI | None: CircleCI does not tell a job its pull request's target branch. Set `TSUMIKAI_BASE`, for example `origin/main`. |
 | GitHub Actions | `GITHUB_BASE_REF` |
 | GitLab CI | `CI_MERGE_REQUEST_DIFF_BASE_SHA`, `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` |
 | Azure Pipelines | `SYSTEM_PULLREQUEST_TARGETBRANCH` |
@@ -73,6 +75,54 @@ and [secure use of Actions](https://docs.github.com/en/actions/reference/securit
 Each recipe captures both exit codes with `|| var=$?`, which works in shells that stop on the first
 error, then fails for the gate first and the tests second.
 
+**CircleCI**
+
+```yaml
+version: 2.1
+jobs:
+  threat-model:
+    docker:
+      - image: cimg/python:3.12
+    environment:
+      TSUMIKAI_BASE: origin/main          # the branch pull requests target
+    steps:
+      - checkout
+      - run: git fetch origin main
+      - run: python -m pip install -r requirements.txt "git+https://github.com/kademoslabs/tsumikai.git@<tag-or-commit>"
+      - run:
+          name: Tests
+          command: |
+            mkdir -p test-results
+            tests=0; python -m pytest --junitxml=test-results/junit.xml || tests=$?
+            echo "export TESTS_EXIT=$tests" >> "$BASH_ENV"
+      - run:
+          name: Threat model
+          command: |
+            gate=0
+            tsumikai check --junit test-results/junit.xml --report tsumikai-report.md --json tsumikai-decision.json || gate=$?
+            echo "export GATE_EXIT=$gate" >> "$BASH_ENV"
+      - store_test_results: {path: test-results}
+      - store_artifacts: {path: tsumikai-report.md}
+      - store_artifacts: {path: tsumikai-decision.json}
+      - run:
+          name: Enforce the decision, then the tests
+          command: |
+            if [ "$GATE_EXIT" -ne 0 ]; then exit "$GATE_EXIT"; fi
+            exit "$TESTS_EXIT"
+workflows:
+  pull-request:
+    jobs:
+      - threat-model:
+          filters: {branches: {ignore: main}}
+```
+
+The test and gate steps record their exit codes instead of failing, so the report and test results are
+stored on every run; the last step fails the job. `TSUMIKAI_BASE` names the target because CircleCI
+does not provide it: use the real target for release branches. The job is skipped on `main` itself,
+where there is nothing to compare; run a scheduled `--full` review there instead. Require the
+`threat-model` status in the Git host's branch rules. The same file is in
+[`examples/ci/circleci.yml`](../examples/ci/circleci.yml).
+
 **GitLab CI**
 
 ```yaml
@@ -81,7 +131,7 @@ threat-model:
   rules: [{if: $CI_PIPELINE_SOURCE == "merge_request_event"}]
   variables: {GIT_DEPTH: "0"}
   script:
-    - pip install tsumikai==<version>
+    - pip install "git+https://github.com/kademoslabs/tsumikai.git@<tag-or-commit>"
     - tests=0; pytest --junitxml=junit.xml || tests=$?
     - gate=0; tsumikai check --junit junit.xml --report tsumikai-report.md --json tsumikai-decision.json || gate=$?
     - if [ "$gate" -ne 0 ]; then exit "$gate"; fi
@@ -97,7 +147,7 @@ threat-model:
 steps:
   - checkout: self
     fetchDepth: 0
-  - script: pip install tsumikai==<version> && pytest --junitxml=junit.xml
+  - script: pip install "git+https://github.com/kademoslabs/tsumikai.git@<tag-or-commit>" && pytest --junitxml=junit.xml
     continueOnError: true
   - script: tsumikai check --junit junit.xml --report $(Build.ArtifactStagingDirectory)/tsumikai-report.md
 ```
@@ -112,7 +162,7 @@ stage('Threat model') {
   steps {
     sh 'git fetch origin "$CHANGE_TARGET"'
     sh '''
-      pip install tsumikai==<version>
+      pip install "git+https://github.com/kademoslabs/tsumikai.git@<tag-or-commit>"
       tests=0; pytest --junitxml=junit.xml || tests=$?
       gate=0; tsumikai check --junit junit.xml --report tsumikai-report.md || gate=$?
       if [ "$gate" -ne 0 ]; then exit "$gate"; fi

@@ -80,7 +80,7 @@ invariants:
 | Field | Meaning |
 |---|---|
 | `applies_to` | Route globs (starting with `/`, or `METHOD /path`) and file globs. This is the owners' statement of what the flow includes; keep it current. |
-| `required_controls` | Each needs a passing test **bound to the invariant itself**. Tests on a single route do not count, because they do not show the property survives the hand-offs. |
+| `required_controls` | Each needs a passing test **bound to the invariant itself**. Tests on a single route do not count, because they do not show the property survives the hand-offs. A list means all of them; see [Combining controls](#combining-controls) for alternatives. |
 | `severity` | `low`, `medium`, `high` or `critical`. Defaults to `high`. |
 
 Bind the end-to-end test like this:
@@ -102,6 +102,76 @@ How it gates:
 Other invariants worth recording: a revoked user loses access to resources already issued; a user cannot
 approve their own privileged request; a payment is processed once per transaction; a background job
 keeps the tenant context of the request that started it.
+
+## Combining controls
+
+Some requirements are met by several controls together, and some by any one of several designs.
+`required_controls` accepts both, nested as deeply as needed.
+
+```yaml
+invariants:
+  - id: INV-DELIVERY
+    statement: An export file reaches only members of the tenant that owns it.
+    applies_to: ["/exports*", "app/worker.py"]
+    severity: critical
+    required_controls:
+      all_of:
+        - CTL-TENANT-ISOLATION
+        - any_of: [CTL-STREAM-DELIVERY, CTL-SCOPED-LINK]
+```
+
+| Form | Meaning |
+|---|---|
+| `[CTL-A, CTL-B]` | All of them. The original form; nothing changes for existing models. |
+| `{all_of: [...]}` | Every member is required. |
+| `{any_of: [...]}` | One member is enough. |
+
+A group is always spelt out as `all_of` or `any_of`, so there is no precedence to remember.
+
+How a composed requirement is judged:
+
+- **Each member of the outer `all_of` is its own obligation**, with its own threat ID and its own line in
+  the report. A satisfied alternative never hides a missing control beside it: in the example, proving
+  the delivery design does not excuse an unproven `CTL-TENANT-ISOLATION`.
+- **Each control counts only through its own passing test**, bound to that control on the invariant. A
+  test for one alternative is not evidence for another.
+- **A failing test is never outvoted.** If the test bound to one alternative fails, the requirement is
+  red even when another alternative passes. Fix it, or remove the binding if that control is no longer
+  how the requirement is met.
+- **An `any_of` with nothing proven is amber**, and the report lists every alternative with what it must
+  enforce.
+
+A simple control keeps the threat ID it always had. A group's ID is derived from the controls it names,
+so reordering them changes nothing, and adding or removing an alternative gives a new ID: an exception
+granted for the old requirement does not carry over to a different one.
+
+### Defining your own controls
+
+Alternatives are usually specific to your design, so the model can define controls beside the built-in
+catalogue.
+
+```yaml
+controls:
+  CTL-SCOPED-LINK:
+    name: Deliver through a short-lived link scoped to one object
+    enforce: The link names one object, expires within minutes and is issued only after the ownership check.
+    acceptance:
+      - A link for tenant A's export cannot fetch tenant B's.
+      - An expired link is refused.
+    stride: [Information disclosure]
+    cwe: CWE-639
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `name`, `enforce` | Yes | What the control is, and what it must do. Shown in the report. |
+| `acceptance` | Recommended | What a bound test should assert. |
+| `stride`, `cwe`, `mitigation`, `residual`, `test` | No | Shown with the remediation. |
+
+The ID is `CTL-` followed by upper-case letters, digits and hyphens, and cannot reuse a built-in ID. Like
+the rest of the model, these definitions are read from the target branch. A control defined here is
+evidence only through a passing test bound to it on an invariant: it has no code markers, and the
+route rules do not use it. `tsumikai controls` lists it with the built-in ones.
 
 ## Keep four different records distinct
 

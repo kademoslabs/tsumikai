@@ -7,7 +7,9 @@ control, and write a test the gate accepts.
 
 ## The catalogue
 
-`tsumikai controls` lists it. `tsumikai controls CTL-TENANT-ISOLATION` shows one control in full.
+`tsumikai controls` lists it. `tsumikai controls CTL-TENANT-ISOLATION` shows one control in full. A
+repository can add its own controls and require several together, or one of several alternatives, on an
+invariant: see [Combining controls](model.md#combining-controls).
 
 | Control | What it requires | Weakness | STRIDE |
 |---|---|---|---|

@@ -7,10 +7,18 @@ from __future__ import annotations
 
 import re
 
-from .config import DIR, Config, to_date
+import yaml
+
+from . import compose
+from .config import DATA, DIR, Config, to_date
 from .model import SENSITIVITY, SEVERITIES
 
-MODEL_KEYS = {"version", "service", "assets", "routes", "conventions", "assumptions", "invariants", "scope"}
+MODEL_KEYS = {"version", "service", "assets", "routes", "conventions", "assumptions", "invariants", "scope",
+              "controls"}
+CONTROL_KEYS = {"name", "enforce", "acceptance", "cwe", "stride", "mitigation", "residual", "test"}
+CONTROL_ID = re.compile(r"^CTL-[A-Z0-9]+(-[A-Z0-9]+)*$")
+STRIDE = ["Spoofing", "Tampering", "Repudiation", "Information disclosure", "Denial of service",
+          "Elevation of privilege"]
 POLICY_KEYS = {"version", "gate", "evidence", "external_findings", "mandatory_controls",
                "allowed_public_ports", "debt_due_days"}
 GATE = {
@@ -71,6 +79,30 @@ def check(cfg: Config) -> tuple[list, list]:
             err.append((M, f + ".review_by", f"`{a['review_by']}` is not a date (YYYY-MM-DD)"))
         elif to_date(a["review_by"]) < cfg.today:
             warn.append((M, f, f"due for review on {a['review_by']}: it no longer counts as evidence"))
+    custom = m.get("controls") or {}
+    if not isinstance(custom, dict):
+        err.append((M, "controls", "must be a mapping of control ID to its definition"))
+        custom = {}
+    builtin = set(yaml.safe_load((DATA / "controls.yaml").read_text())["controls"])
+    for cid, c in custom.items():
+        f = f"controls.{cid}"
+        if cid in builtin:
+            err.append((M, f, "is a built-in control and cannot be redefined; choose another ID"))
+            continue
+        if not CONTROL_ID.match(str(cid)):
+            err.append((M, f, "a control ID is CTL- followed by upper-case letters, digits and hyphens"))
+        if not isinstance(c, dict):
+            err.append((M, f, "must be a mapping with at least name and enforce"))
+            continue
+        for k in sorted(set(c) - CONTROL_KEYS):
+            err.append((M, f"{f}.{k}", f"unknown key; known: {', '.join(sorted(CONTROL_KEYS))}"))
+        for k in ("name", "enforce"):
+            if not c.get(k):
+                err.append((M, f"{f}.{k}", "missing: say what the control is and what it must enforce"))
+        if not c.get("acceptance"):
+            warn.append((M, f, "no acceptance criteria: reviewers cannot tell what a bound test should assert"))
+        for s in c.get("stride") or []:
+            enum(M, f + ".stride", s, STRIDE)
     seen = set()
     for i, inv in enumerate(m.get("invariants") or []):
         f = f"invariants[{i}]"
@@ -85,9 +117,14 @@ def check(cfg: Config) -> tuple[list, list]:
             err.append((M, f + ".applies_to", "empty: name the routes (\"GET /exports/*\") and files (\"app/worker.py\") in the flow"))
         if not inv.get("required_controls"):
             err.append((M, f + ".required_controls", "empty: an invariant needs at least one control to verify"))
-        for c in inv.get("required_controls") or []:
-            if c not in controls:
-                err.append((M, f + ".required_controls", f"`{c}` is not a control in the catalogue"))
+        else:
+            try:
+                for c in compose.leaves(compose.parse(inv["required_controls"])):
+                    if c not in controls:
+                        err.append((M, f + ".required_controls", f"`{c}` is not a control in the catalogue or "
+                                    "under `controls` in this model"))
+            except ValueError as e:
+                err.append((M, f + ".required_controls", str(e)))
         enum(M, f + ".severity", inv.get("severity"), SEVERITIES)
 
     # ---- policy

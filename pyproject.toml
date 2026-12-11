@@ -6,8 +6,29 @@ build-backend = "setuptools.build_meta"
 name = "tsumikai"
 version = "0.1.0"
 description = "Continuous threat-model gate for CI/CD: Shostack's four questions, STRIDE, evidence-based green/amber/red."
+readme = "README.md"
+license = {file = "LICENSE"}
 requires-python = ">=3.10"
 dependencies = ["PyYAML>=6"]
+keywords = ["threat-modeling", "stride", "application-security", "devsecops", "ci", "security-testing"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.urls]
+Homepage = "https://github.com/kademoslabs/tsumikai"
+Documentation = "https://github.com/kademoslabs/tsumikai/tree/main/docs"
+Issues = "https://github.com/kademoslabs/tsumikai/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]

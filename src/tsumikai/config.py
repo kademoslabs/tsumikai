@@ -74,6 +74,13 @@ class Config:
         self.baseline_raw = ((yaml.safe_load(baseline_text) or {}) if baseline_text else {}).get("debt") or []
         self.baseline = {d["fingerprint"]: d for d in self.baseline_raw if isinstance(d, dict) and d.get("fingerprint")}
         self.catalog = yaml.safe_load((DATA / "controls.yaml").read_text())
+        # Owner-defined controls from the model extend the catalogue. They never replace a built-in one.
+        custom = self.model.get("controls")
+        for cid, c in (custom.items() if isinstance(custom, dict) else []):
+            if cid not in self.catalog["controls"] and isinstance(c, dict):
+                self.catalog["controls"][cid] = {
+                    **c, "name": str(c.get("name") or cid), "enforce": " ".join(str(c.get("enforce") or "").split()),
+                    "acceptance": [str(x) for x in c.get("acceptance") or []], "custom": True}
         self.today = today
         self.environment = environment
         self.inputs_source = "head revision"

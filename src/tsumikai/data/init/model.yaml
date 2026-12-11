@@ -53,9 +53,17 @@ invariants: []
 #  - id: INV-TENANT-001
 #    statement: "An export belongs to exactly one tenant through creation, processing and download."
 #    applies_to: ["/exports*", "app/worker.py"]   # route globs (start with / or METHOD /) and file globs
-#    required_controls: [CTL-TENANT-ISOLATION]
+#    required_controls: [CTL-TENANT-ISOLATION]   # a list means all of them. Or compose:
+#    # required_controls: {all_of: [CTL-TENANT-ISOLATION, {any_of: [CTL-STREAM-DELIVERY, CTL-SCOPED-LINK]}]}
 #    severity: critical
 #    owner: "@exports-team"
+
+# Controls of your own, for use in invariants. Each counts only through a passing test bound to it.
+controls: {}
+#  CTL-SCOPED-LINK:
+#    name: Deliver through a short-lived link scoped to one object
+#    enforce: The link names one object, expires within minutes and is issued only after the ownership check.
+#    acceptance: ["A link for tenant A's export cannot fetch tenant B's.", "An expired link is refused."]
 
 scope:
   ignore: []                    # paths owners assert are out of scope, e.g. ["docs/**", "frontend/**"]
