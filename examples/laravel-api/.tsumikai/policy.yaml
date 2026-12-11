@@ -1,0 +1,17 @@
+version: 1
+gate:
+  block_at: high
+  review_at: high
+  amber_blocks: true
+  existing_debt: advisory
+  convention_breach: review
+  coverage_gaps: review
+  inputs_from: base
+  reopen_on_change: true
+mandatory_controls: [CTL-TENANT-ISOLATION, CTL-AUTHZ]
+allowed_public_ports: [80, 443]
+debt_due_days: {critical: 7, high: 30, medium: 90, low: 180}
+evidence:
+  require_revision: false
+external_findings:
+  trusted: []
