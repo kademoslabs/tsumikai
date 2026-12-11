@@ -1,6 +1,6 @@
-# tsumikai
+# Tsumikai
 
-[![CircleCI](https://dl.circleci.com/status-badge/img/gh/kademoslabs/tsumikai/tree/main.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/kademoslabs/tsumikai/tree/main)
+![CircleCI](https://img.shields.io/circleci/build/github/kademoslabs/tsumikai)
 [![License](https://img.shields.io/github/license/kademoslabs/tsumikai)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![Threat model: STRIDE](https://img.shields.io/badge/threat%20model-STRIDE-informational)](docs/reference.md#threat-rules)
