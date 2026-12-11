@@ -161,7 +161,7 @@ whole tracked working tree instead of the diff against a base.
 | **Tracked** | Git knows the path in the index or `HEAD`. | Yes. tsumikai reads its current working-tree content, so uncommitted edits are included. |
 | **Modified** | A tracked file with edits that are not staged yet. | Yes, at the edited content. |
 | **Staged** | A change recorded in the index with `git add`. | Yes. Staging a new file is what makes it tracked and visible. |
-| **Untracked** | A file on disk that has never been added to Git. | No. tsumikai skips it, and a markdown or JSON report adds an "untracked file(s) were not evaluated" note. Ignored files are not listed either. |
+| **Untracked** | A file on disk that has never been added to Git. | No. tsumikai skips it and says so in every output format. The count covers files tsumikai would read (source code, Terraform, workflows, API contracts and `.tsumikai/`); other untracked files and ignored files are not listed. |
 
 A new file therefore enters the assessment only after `git add`. Staging does not approve the file; it
 only makes it part of what tsumikai can inspect. If you use `--head <ref>` instead of the working tree,
@@ -190,15 +190,12 @@ $ git status --short
 ?? example.py
 $ tsumikai check --full
 ...
+  not evaluated: 1 untracked file(s) (example.py). Stage them with `git add` to include them.
   threats: 0 blocking, 3 need review, ... 0 coverage gap(s)
 ```
 
-The markdown report states why the file is missing. Ask for it with `--format markdown`, or run
-`tsumikai doctor` to list untracked source files before a check:
-
-```text
-- 1 untracked file(s) were not evaluated (example.py). Stage them with `git add` to include them.
-```
+The `not evaluated` line says why the file is missing. The Markdown report carries the same note, the
+JSON output lists the paths under `untracked`, and `tsumikai doctor` shows them before a check.
 
 Now stage the file and repeat the check. The working tree is unchanged, but the file is now part of the
 snapshot, so the new route appears and adds its own finding:
@@ -227,7 +224,7 @@ If a recently created file is still missing from the report:
 2. Run `git add <path>` and repeat the check. For a check with `--head <ref>`, commit the file too.
 3. Run `tsumikai doctor`. It lists untracked source files that will not be evaluated.
 4. Check whether the file is ignored with `git check-ignore -v <path>`. Ignored files are neither
-   evaluated nor listed as untracked.
+   evaluated nor listed as untracked. Nor are untracked files of a type tsumikai does not read.
 5. If the file is included but unsupported, the report shows a coverage gap rather than omitting it.
    See [Supported stacks and limits](supported-stacks.md).
 

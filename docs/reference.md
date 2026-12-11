@@ -212,6 +212,7 @@ Written by `--json FILE` or `--format json`. `schema_version` is `2`.
 | `evidence_inputs` | The JUnit, plan, SARIF and hypotheses files and attestations supplied. |
 | `gate_items[]` | Each reason for amber or red: `level` (`block` or `review`), `fingerprint`, `control`, `rule`, `element`, `title`, `reason`, `clears`. |
 | `impact` | For a change review: `files_changed`, `routes_added`, `routes_changed_directly`, `routes_affected_indirectly` (each with `via`, the changed functions it reaches), `routes_removed`, `other_elements_changed`, `invariants_affected`, and the `controls_*` counts. `null` in a full review. |
+| `untracked[]` | Untracked files in the working tree that tsumikai would read and did not evaluate. Empty when the head is a git ref. |
 | `capabilities[]` | What was recognised in the whole repository: `component`, `state` (`supported`, `partial`, `inventory_only`, `unsupported`, `unknown`, `excluded`), `reason`. |
 | `contract` | When an OpenAPI document is present: `correlated`, `undocumented` and `unimplemented` operations. |
 | `model_diff[]` | Elements added, changed, removed or in scope, with their facts and evidence states. |

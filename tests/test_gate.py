@@ -1064,9 +1064,13 @@ def test_doctor_and_untracked_files(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "fastapi routes: supported" in out and "3 of 3 required control tests are bound" in out
     (repo / "billing.py").write_text(DJANGO_VIEW)                    # not staged
+    (repo / "notes.txt").write_text("scratch\n")                     # a type tsumikai does not read: not counted
     assert main(["check", "--repo", str(repo), "--full", "--junit", str(JUNIT)]) == 0
+    assert "not evaluated: 1 untracked file(s) (billing.py)" in capsys.readouterr().out        # console says so too
     assert main(["check", "--repo", str(repo), "--full", "--junit", str(JUNIT), "--format", "markdown"]) == 0
     assert "1 untracked file(s) were not evaluated (billing.py)" in capsys.readouterr().out
+    assert main(["check", "--repo", str(repo), "--full", "--junit", str(JUNIT), "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["untracked"] == ["billing.py"]
     run("add", "-A")
     assert main(["doctor", "--repo", str(repo)]) == 1
     assert "Django: UNSUPPORTED" in capsys.readouterr().out

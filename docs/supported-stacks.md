@@ -133,9 +133,9 @@ framework; it does not close it.
 **Operation**
 
 - **Only tracked files are evaluated** when the head is a working tree. Uncommitted edits to tracked
-  files and staged new files are included; untracked files are not. A markdown or JSON report notes how
-  many untracked source files were skipped, and `tsumikai doctor` lists them. Stage them with `git add`
-  to include them. [Details](getting-started.md#which-files-a-local-assessment-reads).
+  files and staged new files are included; untracked files are not. Every output format says how many
+  untracked files tsumikai would otherwise read were skipped, and `tsumikai doctor` lists them. Stage
+  them with `git add` to include them. [Details](getting-started.md#which-files-a-local-assessment-reads).
 - **No monorepo mode.** One `.tsumikai/` describes one service.
 - **No ticketing integration.** The JSON output carries stable threat IDs for you to build one.
 
