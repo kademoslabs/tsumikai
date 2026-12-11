@@ -524,6 +524,19 @@ def test_go_service_end_to_end_with_comment_bound_test(tmp_path):
     assert check(base, head, junit=j)["verdict"] == "green"
 
 
+def test_go_chi_example_records_current_cross_file_extraction_limits():
+    # examples/go-chi is the regression target for issue #4. Its effective inventory is /health plus
+    # /api/exports and its children; the current file-local extractor sees only the paths below.
+    root = Path(__file__).parent.parent / "examples" / "go-chi"
+    observed = {}
+    for path in sorted(root.rglob("*.go")):
+        observed.update(routes_of(str(path), path.read_text()))
+    assert set(observed) == {"GET /health", "GET /", "GET /{id}"}
+    assert "GET /api/exports/{id}/download" not in observed
+    assert all("Authenticate" not in r["depends"] and "RequireExportRead" not in r["depends"]
+               for r in observed.values())
+
+
 def test_route_known_only_from_an_api_contract_needs_proof(pr):
     base, head = pr
     (head / "openapi.yaml").write_text(
