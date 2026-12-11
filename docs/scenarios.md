@@ -62,6 +62,17 @@ Status: **Covered** (a test asserts it) · **Differs** (covered, with a delibera
 | S11 | Approvals concern an older candidate | Amber | Not covered | Approvals are attested by the pipeline (`--reviewed-by`, `--inputs-approved-by`); tsumikai does not query the Git host. |
 | S12 | Two mandatory controls, one with adequate evidence | Amber | Covered | Each control is its own gate item. `test_marker_without_passing_test_is_amber_for_mandatory_control`, `test_a_confirmed_failure_and_a_missing_obligation_are_both_reported_under_red` |
 
+## Added since: evidence belongs to one operation
+
+Two operations on the same resource, `GET /exports/{export_id}` and `GET /exports/{export_id}/download`,
+each need their own evidence for the same control.
+
+| Scenario | Expected | Test |
+|---|---|---|
+| Only the metadata test passes; the download test has no result | Metadata verified, download amber | `test_metadata_evidence_cannot_satisfy_the_download_operation` |
+| No test is bound to the download operation at all | Download amber; the report names the test to write | `test_a_download_operation_with_no_test_bound_stays_unresolved` |
+| The download test passes, fails or is skipped | Green, red or amber for the download operation only | `test_download_evidence_is_evaluated_only_for_the_download_operation` |
+
 ## Added since: parsed is not understood
 
 | Scenario | Expected | Test |

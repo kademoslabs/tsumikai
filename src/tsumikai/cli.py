@@ -97,6 +97,7 @@ def _run(a, default_full: bool = False):
                    reviewed_by=g("reviewed_by"))
     r["notes"] += [f"Input warning: {w}" for w in validate.fmt(warnings)]
     skipped = _untracked(head)
+    r["untracked"] = skipped
     if skipped:
         r["notes"].append(f"{len(skipped)} untracked file(s) were not evaluated ({', '.join(skipped[:5])}"
                           + ("…" if len(skipped) > 5 else "") + "). Stage them with `git add` to include them.")

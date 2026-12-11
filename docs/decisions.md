@@ -84,7 +84,7 @@ the tests bound to that control with their outcomes, the fix, a temporary mitiga
 | An old item keeps returning | `tsumikai explain` shows its change state: `reopened`, `worsened` or `new`. | Update the existing issue if it is the same risk; the threat ID is stable. Reassess changed risk before carrying an acceptance forward. |
 | Several routes appear as one line | They lack the same control for the same reason. | Fix the shared cause, or bind a test per route. `tsumikai impact` lists them; each keeps its own threat ID. |
 | A file "uses Django, whose routing tsumikai does not extract" | The file was read, but its endpoints are not modelled. The same applies to gRPC, GraphQL and the other frameworks in [Supported stacks](supported-stacks.md#frameworks-that-are-detected-but-not-analysed). | A designated reviewer looks (`--reviewed-by`), or owners scope out paths with no endpoints. An OpenAPI document adds the operations it lists. |
-| "untracked file(s) were not evaluated" | New files are not staged. | `git add` them and rerun. |
+| "untracked file(s) were not evaluated", or a newly created file is absent | The file is not tracked by Git, so it is not part of the working-tree snapshot. With `--head <ref>`, it is not in that commit. | Confirm with `git status --short` (`??` means untracked). Run `git add <path>` and repeat the check; for `--head <ref>`, commit it too. If it is still absent, see [Which files a local assessment reads](getting-started.md#which-files-a-local-assessment-reads). |
 | A file is marked as a gap | tsumikai has no extractor for it. | A designated reviewer looks (`--reviewed-by`), or owners add the path to `scope.ignore` on the target branch with a reason. |
 
 ## Example resolution

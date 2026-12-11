@@ -357,6 +357,10 @@ def console(r: dict) -> str:
     weak = [c for c in r.get("capabilities") or [] if c["state"] in ("unsupported", "unknown")]
     for c in weak[:4]:
         o.append(f"  not analysed: {c['component']}: {c['reason']}")
+    skipped = r.get("untracked") or []
+    if skipped:
+        o.append(f"  not evaluated: {len(skipped)} untracked file(s) ({', '.join(skipped[:5])}"
+                 + ("…" if len(skipped) > 5 else "") + "). Stage them with `git add` to include them.")
     n = lambda d: sum(1 for t in r["threats"] if t["disposition"] == d)  # noqa: E731
     o.append(f"  threats: {n('block')} blocking, {n('review')} need review, {n('advisory')} advisory, "
              f"{n('accepted')} accepted, {n('debt')} baseline debt, {n('mitigated')} mitigated; "
