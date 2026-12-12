@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,16 @@ CONSUMER = ROOT / "examples" / "exports-api"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 JUNIT = CONSUMER / "evidence" / "junit.xml"
 CLI = [sys.executable, "-c", "import sys; from tsumikai.cli import main; sys.exit(main())"]
+# The same entry point, killed after the analysis has finished and before anything is published.
+INTERRUPTED_CLI = [sys.executable, "-c", (
+    "import os, signal, sys\n"
+    "from tsumikai import cli, engine\n"
+    "analyse = engine.run\n"
+    "def run(*args, **kwargs):\n"
+    "    analyse(*args, **kwargs)\n"
+    "    os.kill(os.getpid(), signal.SIGKILL)\n"
+    "engine.run = run\n"
+    "sys.exit(cli.main())\n")]
 TODAY = "2026-12-11"
 EXPIRED = "2027-02-01"
 
@@ -299,23 +310,18 @@ def run(name: str, keep: bool) -> list[str]:
         prepare(c)
         if c.interrupted:
             decision, report = c.tmp / "decision.json", c.tmp / "report.md"
-            cmd = _command(c, decision, report, advisory=False)
-            try:
-                proc = subprocess.run(["timeout", "-s", "KILL", "0.001", *cmd], env=_env(),
-                                      capture_output=True, text=True)
-            except FileNotFoundError:
-                try:
-                    proc = subprocess.run(cmd, env=_env(), capture_output=True, text=True, timeout=0.001)
-                except subprocess.TimeoutExpired:
-                    proc = subprocess.CompletedProcess(cmd, 137, "", "timed out")
+            cmd = INTERRUPTED_CLI + _command(c, decision, report, advisory=False)[len(CLI):]
+            proc = subprocess.run(cmd, env=_env(), capture_output=True, text=True)
             problems = []
-            if proc.returncode == 0:
-                problems.append(_failure(name, "interrupted", "the evaluator completed instead of being interrupted"))
-            if decision.exists():
-                problems.append(_failure(name, "interrupted", "an interrupted evaluator wrote a decision"))
+            if proc.returncode != -signal.SIGKILL:
+                problems.append(_failure(name, "interrupted",
+                                         f"exit {proc.returncode}: the evaluator was not killed mid-run",
+                                         ((proc.stdout or "") + (proc.stderr or ""))[-1200:]))
+            if decision.exists() or report.exists():
+                problems.append(_failure(name, "interrupted", "an interrupted evaluator wrote a decision or report"))
             if problems:
                 return problems
-            print(f"PASS {name}: evaluator interrupted, no decision or report (exit {proc.returncode})")
+            print(f"PASS {name}: evaluator killed after analysis, no decision or report (exit {proc.returncode})")
             return []
 
         decision, report = c.tmp / "decision.json", c.tmp / "report.md"
