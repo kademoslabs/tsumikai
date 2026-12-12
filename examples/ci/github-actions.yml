@@ -7,21 +7,28 @@
 #   - The job always reports, including for low-risk changes, so a required check never hangs. GitHub
 #     treats a skipped required check as passing, so do not add path filters or job-level `if:` here.
 #   - Exit codes: 0 green, 1 red, 2 amber, 3 no verdict (the run itself failed). All but 0 fail the job.
+#     In advisory mode a completed decision exits 0 and the report still shows the real verdict; exit 3
+#     fails the job in either mode.
 #   - `merge_group` evaluates the merge candidate when you use a merge queue.
+#   - Actions are pinned to a commit. Replace <commit-sha> with the tsumikai commit you have reviewed.
 name: threat-model
 on:
   pull_request:
   merge_group:
 permissions:
   contents: read
+concurrency:
+  group: threat-model-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   threat-model:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262        # v4.4.0
         with:
           fetch-depth: 0            # the merge base must be reachable
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5.6.0
         with:
           python-version: "3.12"
       # Evidence is produced in the same job, from the same checkout, so it is bound to this revision.
@@ -29,12 +36,21 @@ jobs:
       - id: tests
         run: pytest --junitxml=junit.xml
         continue-on-error: true     # a failing control test must reach the gate, which turns it red
-      - uses: your-org/tsumikai@<commit-sha>
+      - uses: kademoslabs/tsumikai@<commit-sha>
         with:
           # base is detected from the pull request; set it for merge queues
           base: ${{ github.event.merge_group.base_sha }}
           junit: junit.xml
           advisory: "true"          # start in advisory mode; switch to "false" once decisions are trusted
+      - name: Upload the report and the machine-readable decision
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: threat-model-${{ github.run_id }}
+          path: |
+            tsumikai-report.md
+            tsumikai-decision.json
+          retention-days: 14
       # The gate only judges tests bound to controls. Any other test failure must still fail the job.
       - if: always() && steps.tests.outcome == 'failure'
         run: echo "pytest failed; see the tests step" && exit 1

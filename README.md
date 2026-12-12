@@ -10,7 +10,7 @@
 
 **Continuous threat modelling for every pull request.**
 
-tsumikai finds the security-relevant changes in your code and infrastructure, applies STRIDE, checks each
+Tsumikai (tsoo-mee-kai) finds the security-relevant changes in your code and infrastructure, applies STRIDE, checks each
 required control against the implementation and the test evidence, and says what must change before you
 merge. It is a command-line program, so it runs locally and in any CI/CD system.
 

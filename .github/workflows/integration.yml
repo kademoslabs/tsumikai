@@ -11,6 +11,7 @@
 # requests `contents: read`, uses no secrets, and keeps the untrusted consumer checkout unprivileged.
 # There are deliberately no path filters or job-level `if:` on the evaluator jobs: GitHub treats a skipped
 # required check as a pass. Every Action change therefore reruns this suite.
+# Third-party actions are pinned to a commit; the comment beside each names the release.
 name: action integration
 on:
   pull_request:
@@ -45,10 +46,10 @@ jobs:
           - invalid-config
           - interrupted-evaluator
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
       - name: Install tsumikai
@@ -82,11 +83,11 @@ jobs:
             advisory: "true"
     steps:
       # Keep the trusted Action checkout in a subdirectory, then make the workspace root the consumer.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           path: action
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
       - name: Prepare a disposable consumer repository
@@ -110,7 +111,7 @@ jobs:
             --advisory "${{ matrix.advisory }}"
       - name: Upload the report and machine-readable decision
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: tsumikai-${{ matrix.scenario }}-${{ matrix.advisory }}
           path: |

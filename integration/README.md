@@ -25,10 +25,10 @@ python integration/run_scenarios.py --list
 python integration/run_scenarios.py --all
 ```
 
-The runner needs Python 3.10+, `git`, and the GNU `timeout` command for the interrupted-evaluator case.
+The runner needs Python 3.10+ and `git`.
 It writes decisions and reports only under temporary directories. Use `--keep` to inspect one.
 
-The external-style consumer workflow is [`consumer-workflow.yml`](consumer-workflow.yml). It is the file a
+The consumer workflow is [`examples/ci/github-actions.yml`](../examples/ci/github-actions.yml). It is the file a
 service repository copies to `.github/workflows/threat-model.yml`; it pins the published Action and uses
 `pull_request` plus `merge_group` with `contents: read`.
 
@@ -64,7 +64,8 @@ disappearing.
 `stale-evidence` sets `evidence.require_revision: true` and supplies JUnit for `deadbeef0000` while the
 evaluated revision is `abc1234`. The evidence is ignored and the mandatory control is amber.
 
-`interrupted-evaluator` kills the evaluator before it can write a decision. The absence of a verdict is
+`interrupted-evaluator` kills the evaluator after the analysis has finished and before anything is
+published, then requires that neither a decision nor a report exists. The absence of a verdict is
 the expected result. The workflow's final `action integration required` job also fails when an evaluator
 job is cancelled or skipped, because GitHub otherwise treats a skipped required check as successful.
 
@@ -120,7 +121,7 @@ reads that copy.
 | `stale-evidence` is green | Revision binding was removed. Keep `evidence.require_revision: true` and name the revision in the suite properties. |
 | The Action step says `execution=error` | Read `tsumikai-report.md`. An invalid policy, unreadable evidence, missing comparison base and interrupted evaluator are operational failures, not security decisions. |
 | A matrix scenario failed but the required check passed | The required job is `action integration required`. Do not require individual matrix jobs in branch protection. |
-| The consumer scan sees `action/` or `junit.xml` | Confirm `.gitignore` contains the Action checkout path and that the consumer has an initial git commit. `DirTree` reads tracked files only in a git repository. |
+| The consumer scan sees `action/` or `junit.xml` | Confirm `.gitignore` contains the Action checkout path and that the consumer has an initial git commit. In a git repository tsumikai reads tracked files only. |
 | Fork pull requests cannot upload artefacts | `actions/upload-artifact` works with the read-only token; if a repository disables it, keep the job conditions and remove only the upload step. |
 | Advisory run fails | Advisory does not hide a run error (exit 3). Check `execution`, not `verdict`, first. |
 
