@@ -1,14 +1,28 @@
-# tsumikai
+<p align="center">
+  <picture>
+    <source
+      media="(prefers-color-scheme: dark)"
+      srcset="docs/assets/tsumikai-dark.png">
+    <img
+      src="docs/assets/tsumikai-light.png"
+      alt="tsumikai"
+      width="480">
+  </picture>
+</p>
 
-[![CircleCI](https://dl.circleci.com/status-badge/img/gh/kademoslabs/tsumikai/tree/main.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/kademoslabs/tsumikai/tree/main)
-[![Action integration](https://github.com/kademoslabs/tsumikai/actions/workflows/integration.yml/badge.svg)](https://github.com/kademoslabs/tsumikai/actions/workflows/integration.yml)
-[![License](https://img.shields.io/github/license/kademoslabs/tsumikai)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
-[![Threat model: STRIDE](https://img.shields.io/badge/threat%20model-STRIDE-informational)](docs/reference.md#threat-rules)
-[![Runs in any CI](https://img.shields.io/badge/runs%20in-any%20CI-success)](docs/ci.md)
-[![Contributions welcome](https://img.shields.io/badge/contributions-welcome-brightgreen)](CONTRIBUTING.md)
+<p align="center">
+  <strong>Continuous threat modelling for every pull request.</strong>
+</p>
 
-**Continuous threat modelling for every pull request.**
+<p align="center">
+  <a href="https://dl.circleci.com/status-badge/redirect/gh/kademoslabs/tsumikai/tree/main"><img src="https://dl.circleci.com/status-badge/img/gh/kademoslabs/tsumikai/tree/main.svg?style=shield" alt="CircleCI"></a>
+  <a href="https://github.com/kademoslabs/tsumikai/actions/workflows/integration.yml"><img src="https://github.com/kademoslabs/tsumikai/actions/workflows/integration.yml/badge.svg" alt="Action integration"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/kademoslabs/tsumikai" alt="License"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-blue" alt="Python 3.10+"></a>
+  <a href="docs/reference.md#threat-rules"><img src="https://img.shields.io/badge/threat%20model-STRIDE-informational" alt="Threat model: STRIDE"></a>
+  <a href="docs/ci.md"><img src="https://img.shields.io/badge/runs%20in-any%20CI-success" alt="Runs in any CI"></a>
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/contributions-welcome-brightgreen" alt="Contributions welcome"></a>
+</p>
 
 Tsumikai (tsoo-mee-kai) finds the security-relevant changes in your code and infrastructure, applies STRIDE, checks each
 required control against the implementation and the test evidence, and says what must change before you
