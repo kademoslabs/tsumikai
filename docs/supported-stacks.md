@@ -127,7 +127,8 @@ framework; it does not close it.
 - **Assertion checks are shallow and pytest-only.** A test with no assertion earns no credit, but a test
   that asserts the wrong thing still passes.
 - **Retries** count as failures only when the runner records them in the XML.
-- **Go tests in a module's root package** have no directory to match on; bind them with `junit=`.
+- **Go tests in a module's root package** have no directory to match on; bind them with `junit=`
+  ([worked example](../examples/go-root-package), [guide](go-root-package.md)).
 - **Deployment identity**, that the artefact deployed is the one reviewed, is not checked.
 
 **Operation**

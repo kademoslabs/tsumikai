@@ -18,6 +18,7 @@ Start with the guide that matches what you are doing. Each page stands on its ow
 | Page | Contents |
 |---|---|
 | [Evidence rules](evidence.md) | What counts as evidence for a control, how a test is linked to its JUnit result, what scanner findings and AI hypotheses can and cannot do. |
+| [Go root-package tests](go-root-package.md) | Worked example of binding a Go test in a module's root package to a control with an explicit `junit=` ID. |
 | [Reference](reference.md) | Every command and flag, exit codes, every setting in `.tsumikai/`, the threat rules, and the JSON output. |
 | [Supported stacks and limits](supported-stacks.md) | Which languages, frameworks, clouds and pipelines are read, how deeply, and what tsumikai does not do. |
 | [Acceptance scenarios](scenarios.md) | For maintainers: 38 gate scenarios and the test that covers each. |

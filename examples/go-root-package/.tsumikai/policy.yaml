@@ -1,0 +1,16 @@
+version: 1
+
+gate:
+  block_at: high
+  review_at: high
+  amber_blocks: true
+  existing_debt: advisory
+  coverage_gaps: review
+  inputs_from: base
+
+# Only this control needs a passing bound test for the example.
+mandatory_controls: [CTL-TENANT-ISOLATION]
+
+evidence:
+  # The sample XML has no revision property; the default is to accept it.
+  require_revision: false

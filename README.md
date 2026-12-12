@@ -265,6 +265,7 @@ to the Claude API**, so it runs only when you invoke it.
 | Wire a pipeline or a deployment gate | [CI and deployment runbook](docs/ci.md) |
 | Refine a story, describe a change, file a ticket | [Story, change and risk templates](docs/templates.md) |
 | Know exactly what counts as evidence | [Evidence rules](docs/evidence.md) |
+| Bind a Go test in a module root package | [Go root-package example](docs/go-root-package.md) |
 | Look up a flag, a setting, a rule or the JSON output | [Reference](docs/reference.md) |
 | Check whether my stack is supported | [Supported stacks and limits](docs/supported-stacks.md) |
 | Maintain tsumikai | [Acceptance scenarios](docs/scenarios.md) |

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Trimmed report from `go test -v ./... | go-junit-report` (suite attributes
+     omitted). A root-package testcase has the module path as its classname:
+     no directory segment follows it. -->
+<testsuites>
+  <testsuite name="example.com/exportsvc" tests="1" failures="0" errors="0" skipped="0" time="0.01">
+    <testcase classname="example.com/exportsvc" name="TestExportDeniesOtherTenant" time="0.00"/>
+  </testsuite>
+</testsuites>
