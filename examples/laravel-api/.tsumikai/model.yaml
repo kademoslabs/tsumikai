@@ -17,10 +17,10 @@ assets:
 routes:
   privileged: ["/admin/*"]
   public:
-    - route: "GET /api/health"
+    - route: "GET /health"
       approved_by: "@example/appsec"
       reason: "liveness probe, returns no data"
-    - route: "GET /api/exports/public-summary"
+    - route: "GET /exports/public-summary"
       approved_by: "@example/appsec"
       reason: "aggregate count only; deliberately excluded from controller auth"
 

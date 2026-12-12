@@ -7,12 +7,13 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Gate;
 
-class ExportController extends Illuminate\Routing\Controller
+class ExportController extends Controller
 {
     public function __construct()
     {
         // Controller-level registration: authentication applies to every action
-        // except the one that is deliberately public.
+        // except the one that is deliberately public. This needs the framework's base
+        // controller, imported above: the Laravel 11 skeleton's own Controller is empty.
         $this->middleware('auth:sanctum')->except('publicSummary');
     }
 
