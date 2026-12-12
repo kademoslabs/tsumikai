@@ -1,0 +1,133 @@
+# End-to-end integration for the tsumikai GitHub Action.
+#
+# Two complementary checks:
+#   * scenarios runs the full decision contract (all 12 issue scenarios) through the CLI the Action runs.
+#   * action runs the published composite Action path against a disposable consumer repository, in both
+#     advisory and enforcement modes, and asserts job conclusions, outputs, reports and artefacts.
+#   * required is the single branch-protection check. It fails when any dependency fails, is cancelled or
+#     is skipped, so a missing evaluator can never look like a successful security decision.
+#
+# Security: this workflow only reacts to `pull_request` (never `pull_request_target`) and `merge_group`,
+# requests `contents: read`, uses no secrets, and keeps the untrusted consumer checkout unprivileged.
+# There are deliberately no path filters or job-level `if:` on the evaluator jobs: GitHub treats a skipped
+# required check as a pass. Every Action change therefore reruns this suite.
+name: action integration
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: action-integration-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  scenarios:
+    name: scenario / ${{ matrix.scenario }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario:
+          - verified-controls
+          - missing-evidence
+          - failed-verification
+          - skipped-test
+          - stale-evidence
+          - approved-debt
+          - expired-exception
+          - unsupported-construct
+          - docs-only
+          - missing-base
+          - invalid-config
+          - interrupted-evaluator
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tsumikai
+        run: python -m pip install .
+      - name: Run ${{ matrix.scenario }}
+        run: python integration/run_scenarios.py --scenario "${{ matrix.scenario }}"
+
+  action:
+    name: action / ${{ matrix.scenario }} / ${{ matrix.advisory == 'true' && 'advisory' || 'enforcing' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: green
+            advisory: "false"
+          - scenario: amber
+            advisory: "false"
+          - scenario: amber
+            advisory: "true"
+          - scenario: red
+            advisory: "false"
+          - scenario: red
+            advisory: "true"
+          - scenario: stale
+            advisory: "true"
+          - scenario: merge
+            advisory: "false"
+          - scenario: error
+            advisory: "true"
+    steps:
+      # Keep the trusted Action checkout in a subdirectory, then make the workspace root the consumer.
+      - uses: actions/checkout@v4
+        with:
+          path: action
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare a disposable consumer repository
+        run: python action/integration/prepare_action_repo.py --scenario "${{ matrix.scenario }}" --root .
+      - name: Run the composite Action
+        id: gate
+        continue-on-error: true
+        uses: ./action
+        with:
+          base: integration-base
+          junit: junit.xml
+          advisory: ${{ matrix.advisory }}
+      - name: Assert the decision, outputs, report and job summary
+        run: |
+          python action/integration/assert_action.py \
+            --scenario "${{ matrix.scenario }}" \
+            --outcome "${{ steps.gate.outcome }}" \
+            --execution "${{ steps.gate.outputs.execution }}" \
+            --verdict "${{ steps.gate.outputs.verdict }}" \
+            --summary "${{ steps.gate.outputs.summary }}" \
+            --advisory "${{ matrix.advisory }}"
+      - name: Upload the report and machine-readable decision
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tsumikai-${{ matrix.scenario }}-${{ matrix.advisory }}
+          path: |
+            tsumikai-report.md
+            tsumikai-decision.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  required:
+    name: action integration required
+    if: always()
+    needs: [scenarios, action]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every integration job succeeded
+        run: |
+          echo "scenarios: ${{ needs.scenarios.result }}"
+          echo "action: ${{ needs.action.result }}"
+          test "${{ needs.scenarios.result }}" = "success"
+          test "${{ needs.action.result }}" = "success"

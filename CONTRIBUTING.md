@@ -39,8 +39,10 @@ tsumikai coverage --repo examples/exports-api --full --junit examples/exports-ap
 ```
 
 CircleCI runs the suite on Python 3.10 to 3.13 and the example end to end
-([`.circleci/config.yml`](.circleci/config.yml)). When reporting a result, include the command and the
-version or commit.
+([`.circleci/config.yml`](.circleci/config.yml)). GitHub Actions runs the composite Action integration
+suite in [`.github/workflows/integration.yml`](.github/workflows/integration.yml); run it locally with
+`python integration/run_scenarios.py --all`. When reporting a result, include the command and the version
+or commit.
 
 ## Where things live
 

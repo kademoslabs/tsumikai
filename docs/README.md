@@ -22,6 +22,7 @@ Start with the guide that matches what you are doing. Each page stands on its ow
 | [Reference](reference.md) | Every command and flag, exit codes, every setting in `.tsumikai/`, the threat rules, and the JSON output. |
 | [Supported stacks and limits](supported-stacks.md) | Which languages, frameworks, clouds and pipelines are read, how deeply, and what tsumikai does not do. |
 | [Acceptance scenarios](scenarios.md) | For maintainers: 38 gate scenarios and the test that covers each. |
+| [Action integration](../integration/README.md) | End-to-end scenarios for the composite GitHub Action, expected job conclusions, permissions, artefacts and troubleshooting. |
 
 ## The idea in one minute
 
