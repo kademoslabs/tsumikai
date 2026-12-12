@@ -27,6 +27,61 @@ def _grouped(items: list) -> list:
     return list(groups.values())
 
 
+def architecture_lines(r: dict) -> list:
+    a = r.get("architecture")
+    if not a:
+        return []
+    return [("Components declared", a["components_declared"]),
+            ("Data flows declared", a["flows_declared"]),
+            ("Trust boundaries declared", a["boundaries_declared"]),
+            ("Components modified directly", len(a["direct_components"])),
+            ("Components affected indirectly", len(a["indirect_components"])),
+            ("Data flows affected", len(a["flows_affected"])),
+            ("Data flows removed", len(a["flows_removed"])),
+            ("Trust boundaries affected", len(a["boundaries_affected"])),
+            ("Invariants affected", len(a["invariants"])),
+            ("Controls requiring reassessment", len(a["controls_to_reassess"])),
+            ("Unresolved architectural assumptions", len(a["unresolved_assumptions"])),
+            ("Dependency cycles", len(a["cycles"])),
+            ("Changed source files with no component", len(a["unmapped_files"]))]
+
+
+def architecture(r: dict) -> str:
+    a = r.get("architecture")
+    if not a:
+        return "No components, data flows or trust boundaries are declared in the model."
+    o = [f"{r['service']} @ {r['revision']}" + (f" vs {r['base']}" if r["base"] else " (full review)"), ""]
+    o += [f"  {k:46} {v}" for k, v in architecture_lines(r)]
+    for title, key in (("Directly modified components", "direct_components"),
+                       ("Upstream dependencies", "upstream_components"),
+                       ("Downstream dependencies", "downstream_components"),
+                       ("Affected data flows", "flows_affected"),
+                       ("Added data flows", "flows_added"),
+                       ("Removed data flows", "flows_removed"),
+                       ("Affected trust boundaries", "boundaries_affected"),
+                       ("Affected invariants", "invariants")):
+        if a[key]:
+            o += ["", title] + [f"  {x}" for x in a[key]]
+    if a["indirect_components"]:
+        o += ["", "Indirect dependencies (the component itself was not edited)"]
+        o += [f"  {x['id']}   {x['direction']}   {x['hops']} hop(s) via {', '.join(x['via'])}"
+              for x in a["indirect_components"]]
+    if a["boundaries_crossed"]:
+        o += ["", "Flows crossing a trust boundary"]
+        o += [f"  {bid}: {', '.join(fids)}" for bid, fids in a["boundaries_crossed"].items() if fids]
+    if a["controls_to_reassess"]:
+        o += ["", "Controls requiring reassessment"]
+        o += [f"  {c['control']} on {c['invariant']}: {c['status']}   evidence required: {c['evidence_required']}"
+              for c in a["controls_to_reassess"]]
+    if a["unresolved_assumptions"]:
+        o += ["", "Unresolved architectural assumptions"] + [f"  {x['detail']}" for x in a["unresolved_assumptions"]]
+    if a["cycles"]:
+        o += ["", "Dependency cycles"] + [f"  {' -> '.join(c)}" for c in a["cycles"]]
+    if a["unmapped_files"]:
+        o += ["", "Changed source files with no declared component"] + [f"  {p}" for p in a["unmapped_files"]]
+    return "\n".join(o)
+
+
 def impact_lines(r: dict) -> list:
     i = r.get("impact")
     if not i:
@@ -42,8 +97,14 @@ def impact_lines(r: dict) -> list:
             ("Controls that apply to what changed", i["controls_required"]),
             ("… proven by a passing bound test", i["controls_verified"]),
             ("… seen in code or owner-confirmed", i["controls_observed"]),
-            ("… outstanding (hold this change)", i["controls_outstanding"]),
-            ("… accepted, below threshold or existing debt", i["controls_accepted_or_debt"])]
+             ("… outstanding (hold this change)", i["controls_outstanding"]),
+             ("… accepted, below threshold or existing debt", i["controls_accepted_or_debt"])]
+    if i.get("architecture"):
+        a = i["architecture"]
+        rows += [("Components changed directly", len(a["direct_components"])),
+                 ("Components affected indirectly", len(a["indirect_components"])),
+                 ("Data flows affected", len(a["flows_affected"])),
+                 ("Trust boundaries affected", len(a["boundaries_affected"]))]
     return [(k, v) for k, v in rows]
 
 
@@ -202,6 +263,44 @@ def markdown(r: dict) -> str:
         o += ["No new or worsened threat is above policy for this revision, and every changed file was "
               "classified. Residual risk and exceptions are listed below.", ""]
 
+    if r.get("architecture"):
+        a = r["architecture"]
+        o += ["## Cross-component architecture", "", "| | |", "|---|---:|"]
+        o += [f"| {k} | {v} |" for k, v in architecture_lines(r)]
+        for title, key in (("Directly modified components", "direct_components"),
+                           ("Upstream dependencies", "upstream_components"),
+                           ("Downstream dependencies", "downstream_components"),
+                           ("Affected data flows", "flows_affected"),
+                           ("Removed data flows", "flows_removed"),
+                           ("Affected trust boundaries", "boundaries_affected"),
+                           ("Affected invariants", "invariants")):
+            if a[key]:
+                o += ["", f"**{title}:** " + ", ".join(f"`{_cell(x)}`" for x in a[key])]
+        if a["indirect_components"]:
+            o += ["", "**Indirect dependencies (the component itself was not edited):** " + "; ".join(
+                f"`{_cell(x['id'])}` ({x['direction']}, {x['hops']} hop(s) via "
+                f"{', '.join('`' + _cell(f) + '`' for f in x['via'])})" for x in a["indirect_components"])]
+        crossed = [(bid, fids) for bid, fids in a["boundaries_crossed"].items() if fids]
+        if crossed:
+            o += ["", "**Flows crossing a trust boundary:** " + "; ".join(
+                f"`{_cell(bid)}`: {', '.join('`' + _cell(f) + '`' for f in fids)}" for bid, fids in crossed)]
+        if a["controls_to_reassess"]:
+            o += ["", "**Controls requiring reassessment**", "", "| Control | Invariant | Status | Evidence required |",
+                  "|---|---|---|---|"]
+            o += [f"| `{_cell(c['control'])}` | `{_cell(c['invariant'])}` | {_cell(c['status'])} "
+                  f"| {_cell(c['evidence_required'])} |" for c in a["controls_to_reassess"]]
+        if a["unresolved_assumptions"]:
+            o += ["", "**Unresolved architectural assumptions**"]
+            o += [f"- {_cell(x['detail'])}" for x in a["unresolved_assumptions"]]
+        if a["cycles"]:
+            o += ["", "**Dependency cycles:** " + "; ".join(
+                " -> ".join(f"`{_cell(c)}`" for c in cyc) for cyc in a["cycles"])
+                + ". Traversal stops at components already visited."]
+        if a["unmapped_files"]:
+            o += ["", "**Incomplete architectural coverage:** changed source files with no declared component: "
+                  + ", ".join(f"`{_cell(p)}`" for p in a["unmapped_files"])]
+        o.append("")
+
     # Q1
     o += ["## 1. What are we working on?", ""]
     if r["model_diff"]:
@@ -354,6 +453,15 @@ def console(r: dict) -> str:
                  f"{len(i['routes_changed_directly'])} changed, {len(i['routes_affected_indirectly'])} affected "
                  f"through code they call; controls: {i['controls_required']} apply, {i['controls_verified']} "
                  f"proven, {i['controls_outstanding']} outstanding")
+    a = r.get("architecture")
+    if a:
+        o.append(f"  architecture: {len(a['direct_components'])} component(s) changed directly"
+                 + (f" ({', '.join(a['direct_components'])})" if a["direct_components"] else "")
+                 + f", {len(a['indirect_components'])} affected indirectly; flows: "
+                 f"{len(a['flows_affected'])} affected, {len(a['flows_removed'])} removed; "
+                 f"{len(a['boundaries_affected'])} trust boundary(ies), "
+                 f"{len(a['invariants'])} invariant(s), {len(a['cycles'])} cycle(s); "
+                 f"{len(a['unmapped_files'])} changed file(s) with no component")
     weak = [c for c in r.get("capabilities") or [] if c["state"] in ("unsupported", "unknown")]
     for c in weak[:4]:
         o.append(f"  not analysed: {c['component']}: {c['reason']}")

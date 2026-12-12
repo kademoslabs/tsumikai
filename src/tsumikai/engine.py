@@ -12,7 +12,7 @@ from string import Template
 
 import yaml
 
-from . import detect, extract_iac, extract_lex, extract_python, rules
+from . import architecture, compose, detect, extract_iac, extract_lex, extract_python, rules
 from .config import DIR, Config, _route_match
 from .evidence import Junit, comment_bindings, is_test
 from .model import STATUS_RANK, Element, Evidence, Threat, fingerprint, sev_rank
@@ -235,6 +235,7 @@ def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, pla
         a.elements[eid] = Element(eid, "tf", r["address"], r["file"], r["line"], r["digest"],
                                   {"type": r["type"], "body": r["body"], "source": r["source"]})
 
+    arch = architecture.Graph(cfg.model)
     for inv in cfg.model.get("invariants") or []:
         globs = [str(g) for g in inv.get("applies_to") or []]
         members = sorted((el for el in a.elements.values() if el.kind == "route" and any(
@@ -242,11 +243,20 @@ def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, pla
             _route_match(g, el.props["method"], el.props["path"]) for g in globs if g.startswith("/") or " /" in g)),
             key=lambda el: el.id)
         files = sorted(p for p in tree.files() if any(fnmatch(p, g) for g in globs if not (g.startswith("/") or " /" in g)))
+        comp_ids, inv_flows = architecture.invariant_ids(cfg.model, inv, arch)
+        flow_defs = [arch.flows[fid] for fid in inv_flows if fid in arch.flows]
+        comp_defs = [arch.components[cid] for cid in comp_ids if cid in arch.components]
+        for c in comp_defs:
+            files += [p for p in tree.files() if any(fnmatch(p, str(g)) for g in c.get("paths") or [])]
+        files = sorted(set(files))
+        extra = [architecture.normal(flow_defs), architecture.normal(comp_defs)] if flow_defs or comp_defs else []
         digest = hashlib.sha256("|".join([el.digest for el in members] + [tree.files()[p] for p in files]
-                                         + [json.dumps(inv, sort_keys=True, default=str)]).encode()).hexdigest()
+                                         + [json.dumps(inv, sort_keys=True, default=str)] + extra).encode()).hexdigest()
         eid = f"invariant:{inv['id']}"
         a.elements[eid] = Element(eid, "invariant", str(inv["id"]), f"{DIR}/model.yaml", 0, digest,
-                                  {"inv": inv, "routes": [el.name for el in members], "files": files})
+                                  {"inv": inv, "routes": [el.name for el in members], "files": files,
+                                   "flows": inv_flows, "components": comp_ids,
+                                   "boundaries": sorted({b for fid in inv_flows for b in arch.crossing(fid)})})
 
     tests: dict = {}
     seen = set()
@@ -706,6 +716,121 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
                                "title": f"{t.title} [{t.severity}, {t.change}]", "reason": t.gate_reason,
                                "clears": (t.remediation or {}).get("clears", "Reviewer decision or exception.")})
 
+    # ---- Q1b: cross-component data flows, dependencies and trust boundaries ----
+    arch_out, arch_entries, arch_stride = None, [], {}
+    mp = f"{DIR}/model.yaml"
+    head_model = cfg.model
+    if head is not None and mp in head.files():
+        text = head.read(mp)
+        if text != (base.read(mp) if base is not None and mp in base.files() else None):
+            try:
+                parsed = yaml.safe_load(text) or {}
+                if isinstance(parsed, dict):
+                    head_model = parsed
+                else:
+                    notes.append(f"The {mp} in this revision is not a mapping, so its architecture was not "
+                                 "used; the reviewed model still applies.")
+            except yaml.YAMLError as e:
+                notes.append(f"The {mp} in this revision does not parse ({' '.join(str(e).split())}), so the "
+                             "architecture in it was not used; the reviewed model still applies.")
+    base_graph, head_graph = architecture.Graph(cfg.model), architecture.Graph(head_model)
+    if any((base_graph.components, head_graph.components, base_graph.flows, head_graph.flows,
+            base_graph.boundaries, head_graph.boundaries)):
+        arch_out = architecture.analyse_change(base_graph, head_graph, changed,
+                                               [p for p in changed if kind_of(p)])
+        inv_ids = {eid[10:] for eid in diff if eid.startswith("invariant:")}
+        for inv in cfg.model.get("invariants") or []:
+            comps, flows = architecture.invariant_ids(cfg.model, inv, base_graph)
+            if set(comps) & set(arch_out["direct_components"]) or set(flows) & set(arch_out["flows_affected"]):
+                inv_ids.add(str(inv["id"]))
+        arch_out["invariants"] = sorted(inv_ids)
+        reassess = []
+        for iid in inv_ids:
+            inv = next((i for i in cfg.model.get("invariants") or [] if str(i.get("id")) == iid), {})
+            try:
+                controls = sorted({c for c in compose.leaves(compose.parse(inv.get("required_controls")))})
+            except ValueError:
+                controls = []
+            for cid in controls:
+                t = next((x for x in threats.values()
+                          if x.element_id == f"invariant:{iid}" and x.control_id == cid), None)
+                reassess.append({"control": cid, "invariant": iid,
+                                 "status": t.status if t else "no test bound",
+                                 "evidence_required": (((t.remediation or {}).get("clears") or "") if t else "")
+                                 or f"a passing test bound to {cid} on invariant:{iid}"})
+        arch_out["controls_to_reassess"] = reassess
+        for a_ in arch_out["unresolved_assumptions"]:
+            notes.append(a_["detail"] + "; do not treat it as a confirmed relationship.")
+        if arch_out["unmapped_files"]:
+            notes.append(f"Architectural coverage: {len(arch_out['unmapped_files'])} changed source file(s) "
+                         f"are not mapped to any declared component ({', '.join(arch_out['unmapped_files'][:6])}"
+                         + ("…" if len(arch_out["unmapped_files"]) > 6 else "")
+                         + "), so dependencies through them cannot be attributed.")
+        for cycle in arch_out["cycles"]:
+            notes.append(f"Dependency cycle: {' -> '.join(cycle)}. Traversal stops at components already "
+                         "visited; the cycle is reported once, not expanded forever.")
+        for fid in arch_out["flows_removed"]:
+            flow = base_graph.flows.get(fid) or {}
+            gate_items.append({"level": "review", "fingerprint": "", "control": "", "rule": "ARCH-FLOW-REMOVED",
+                               "element": f"flow:{fid}",
+                               "title": f"Data flow `{fid}` was removed: {flow.get('source')} -> {flow.get('destination')}",
+                               "reason": "Removing a declared data flow removes a route by which data moved "
+                                         "between components; confirm it no longer exists or is replaced.",
+                               "clears": f"Have an owner confirm the removal of `{fid}` in {mp} on the base branch, "
+                                         "or restore the flow and re-run."})
+        for row in arch_out["flows_changed"]:
+            gate_items.append({"level": "review", "fingerprint": "", "control": "", "rule": "ARCH-FLOW-CHANGED",
+                               "element": f"flow:{row['id']}",
+                               "title": f"Data flow `{row['id']}` changed: {', '.join(row['changes'][:4])}",
+                               "reason": "Changing a flow's endpoints, data or provenance changes which "
+                                         "components and trust boundaries are in scope for this revision.",
+                               "clears": f"Have an owner review the new definition of `{row['id']}` in {mp} and "
+                                         "merge it to the base branch."})
+        for bid in arch_out["boundaries_removed"] + [r["id"] for r in arch_out["boundaries_changed"]]:
+            gate_items.append({"level": "review", "fingerprint": "", "control": "", "rule": "ARCH-BOUNDARY-CHANGED",
+                               "element": f"trust-boundary:{bid}",
+                               "title": f"Trust boundary `{bid}` changed",
+                               "reason": "Moving a component across a trust boundary changes which flows cross it "
+                                         "and which controls apply to the hand-off.",
+                               "clears": f"Have an owner review the new membership of `{bid}` in {mp} and merge "
+                                         "it to the base branch."})
+        for label, kind, word in (("components_added", "component", "added"),
+                                  ("components_removed", "component", "removed"),
+                                  ("flows_added", "flow", "added"), ("flows_removed", "flow", "removed"),
+                                  ("boundaries_added", "trust-boundary", "added"),
+                                  ("boundaries_removed", "trust-boundary", "removed")):
+            for i in arch_out[label]:
+                arch_entries.append({"id": f"{kind}:{i}", "kind": kind, "change": word, "file": mp,
+                                     "line": 0, "facts": []})
+        for label, kind in (("components_changed", "component"), ("flows_changed", "flow"),
+                            ("boundaries_changed", "trust-boundary")):
+            for row in arch_out[label]:
+                arch_entries.append({"id": f"{kind}:{row['id']}", "kind": kind, "change": "changed", "file": mp,
+                                     "line": 0, "facts": [{"fact": c, "state": "observed"} for c in row["changes"]]})
+        # STRIDE is assessed on the edges in scope as well as on extracted elements. These are
+        # questions a reviewer must answer, not claims that a control failed.
+        for fid in arch_out["flows_affected"]:
+            flow = head_graph.flows.get(fid) or base_graph.flows.get(fid) or {}
+            crossed = arch_out["boundaries_crossed"].get(fid) or []
+            data = ", ".join(str(d) for d in flow.get("data") or []) or "unspecified data"
+            rows = [
+                {"category": "Information disclosure", "rule": "ARCH-DATA-IN-TRANSIT", "applicable": True,
+                 "reason": f"flow carries {data} from {flow.get('source')} to {flow.get('destination')}"
+                           + ("; crosses " + ", ".join(crossed) if crossed else ""), "status": "unresolved"},
+                {"category": "Tampering", "rule": "ARCH-HANDOFF-INTEGRITY", "applicable": True,
+                 "reason": "the destination must validate data received at this hand-off", "status": "unresolved"},
+            ]
+            if crossed:
+                rows.append({"category": "Spoofing", "rule": "ARCH-BOUNDARY-CALLER", "applicable": True,
+                             "reason": "a flow crossing a trust boundary needs an authenticated caller",
+                             "status": "unresolved"})
+            arch_stride[f"flow:{fid}"] = rows
+        for bid in arch_out["boundaries_affected"]:
+            arch_stride[f"trust-boundary:{bid}"] = [
+                {"category": "Elevation of privilege", "rule": "ARCH-BOUNDARY-MEMBERSHIP", "applicable": True,
+                 "reason": "membership of a trust boundary determines which components share its trust",
+                 "status": "unresolved"}]
+
     for g in gaps:
         g["reviewed_by"] = reviewed_by if "parsed" not in g["reason"] and "--tf-plan" not in g["clears"] else None
         if cfg.policy["gate"]["coverage_gaps"] == "review" and not g["reviewed_by"]:
@@ -803,6 +928,8 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
             "controls_outstanding": sum(1 for t in scoped if t.disposition in ("block", "review")),
             "controls_accepted_or_debt": sum(1 for t in scoped if t.disposition in ("accepted", "debt", "advisory")),
         }
+        if arch_out is not None:
+            impact["architecture"] = arch_out
 
     touched = [el for eid, el in H.elements.items() if eid in diff]
     model_changed = f"{DIR}/model.yaml" in changed
@@ -821,8 +948,9 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
         "model_diff": [{"id": el.id, "kind": el.kind, "change": diff[el.id], "file": el.file, "line": el.line,
                         "facts": [{"fact": f, "state": s} for f, s in el.facts]} for el in touched]
                       + [{"id": eid, "kind": eid.split(":")[0], "change": "removed", "file": B.elements[eid].file,
-                          "line": 0, "facts": []} for eid in removed],
-        "stride": {eid: H.matrix.get(eid, []) for eid in diff},
+                          "line": 0, "facts": []} for eid in removed] + arch_entries,
+        "architecture": arch_out,
+        "stride": {**{eid: H.matrix.get(eid, []) for eid in diff}, **arch_stride},
         "coverage": {**coverage, "gaps": gaps},
         "capabilities": caps, "impact": impact,
         "contract": H.contract or None,

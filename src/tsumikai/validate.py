@@ -9,12 +9,15 @@ import re
 
 import yaml
 
-from . import compose
+from . import architecture, compose
 from .config import DATA, DIR, Config, to_date
 from .model import SENSITIVITY, SEVERITIES
 
 MODEL_KEYS = {"version", "service", "assets", "routes", "conventions", "assumptions", "invariants", "scope",
-              "controls"}
+              "controls", "components", "flows", "trust_boundaries"}
+COMPONENT_KEYS = {"id", "type", "name", "paths", "description"}
+FLOW_KEYS = {"id", "source", "destination", "data", "origin", "confidence", "description"}
+BOUNDARY_KEYS = {"id", "name", "components", "description"}
 CONTROL_KEYS = {"name", "enforce", "acceptance", "cwe", "stride", "mitigation", "residual", "test"}
 CONTROL_ID = re.compile(r"^CTL-[A-Z0-9]+(-[A-Z0-9]+)*$")
 STRIDE = ["Spoofing", "Tampering", "Repudiation", "Information disclosure", "Denial of service",
@@ -79,6 +82,72 @@ def check(cfg: Config) -> tuple[list, list]:
             err.append((M, f + ".review_by", f"`{a['review_by']}` is not a date (YYYY-MM-DD)"))
         elif to_date(a["review_by"]) < cfg.today:
             warn.append((M, f, f"due for review on {a['review_by']}: it no longer counts as evidence"))
+    # ---- owner-declared architecture
+    components: dict = {}
+    for i, c in enumerate(architecture.declared(m, "components")):
+        f = f"components[{i}]"
+        cid = str(c["id"])
+        if not cid.strip():
+            err.append((M, f + ".id", "empty: a component needs a stable id"))
+        elif cid in components:
+            err.append((M, f + ".id", f"duplicate component id `{cid}`"))
+        else:
+            components[cid] = c
+        for k in sorted(set(c) - COMPONENT_KEYS):
+            err.append((M, f"{f}.{k}", f"unknown key; known: {', '.join(sorted(COMPONENT_KEYS))}"))
+        ctype = str(c.get("type") or "service")
+        if ctype not in architecture.COMPONENT_TYPES:
+            warn.append((M, f + ".type", f"`{ctype}` is not a known component type; the id and paths still work"))
+        paths = c.get("paths") or []
+        if not isinstance(paths, list) or any(not isinstance(p, str) for p in paths):
+            err.append((M, f + ".paths", "must be a list of repository path globs"))
+    flows: dict = {}
+    for i, flow in enumerate(architecture.declared(m, "flows")):
+        f = f"flows[{i}]"
+        fid = str(flow["id"])
+        if not fid.strip():
+            err.append((M, f + ".id", "empty: a flow needs a stable id"))
+        elif fid in flows:
+            err.append((M, f + ".id", f"duplicate flow id `{fid}`"))
+        else:
+            flows[fid] = flow
+        for k in sorted(set(flow) - FLOW_KEYS):
+            err.append((M, f"{f}.{k}", f"unknown key; known: {', '.join(sorted(FLOW_KEYS))}"))
+        for end in ("source", "destination"):
+            ref = str(flow.get(end) or "")
+            if not ref:
+                err.append((M, f"{f}.{end}", f"missing: a directed flow needs a {end} component"))
+            elif ref not in components:
+                err.append((M, f"{f}.{end}", f"`{ref}` is not a declared component"
+                            + (": " + ", ".join(sorted(components)) if components else "; declare components first")))
+        data = flow.get("data") or []
+        if not isinstance(data, list) or any(not isinstance(d, str) for d in data):
+            err.append((M, f + ".data", "must be a list of data names carried by the flow"))
+        enum(M, f + ".origin", flow.get("origin"), architecture.ORIGINS)
+        enum(M, f + ".confidence", flow.get("confidence"), architecture.CONFIDENCES)
+        if (str(flow.get("origin") or "declared") == "inferred"
+                and str(flow.get("confidence") or "") == "confirmed"):
+            err.append((M, f + ".confidence", "an inferred flow cannot be confirmed; leave confidence unset "
+                        "(provisional) or change origin"))
+    boundaries: dict = {}
+    for i, b in enumerate(architecture.declared(m, "trust_boundaries")):
+        f = f"trust_boundaries[{i}]"
+        bid = str(b["id"])
+        if not bid.strip():
+            err.append((M, f + ".id", "empty: a trust boundary needs a stable id"))
+        elif bid in boundaries:
+            err.append((M, f + ".id", f"duplicate trust boundary id `{bid}`"))
+        else:
+            boundaries[bid] = b
+        for k in sorted(set(b) - BOUNDARY_KEYS):
+            err.append((M, f"{f}.{k}", f"unknown key; known: {', '.join(sorted(BOUNDARY_KEYS))}"))
+        members = b.get("components") or []
+        if not isinstance(members, list):
+            err.append((M, f + ".components", "must be a list of component ids"))
+        else:
+            for ref in members:
+                if str(ref) not in components:
+                    err.append((M, f + ".components", f"`{ref}` is not a declared component"))
     custom = m.get("controls") or {}
     if not isinstance(custom, dict):
         err.append((M, "controls", "must be a mapping of control ID to its definition"))
@@ -113,8 +182,17 @@ def check(cfg: Config) -> tuple[list, list]:
         seen.add(inv.get("id"))
         if not (inv.get("statement") or inv.get("description")):
             err.append((M, f, "invariant has no statement"))
-        if not inv.get("applies_to"):
-            err.append((M, f + ".applies_to", "empty: name the routes (\"GET /exports/*\") and files (\"app/worker.py\") in the flow"))
+        if not (inv.get("applies_to") or inv.get("flows") or inv.get("components")):
+            err.append((M, f + ".applies_to", "empty: name the routes (\"GET /exports/*\"), files "
+                        "(\"app/worker.py\"), flows or components in the flow"))
+        for key, known in (("flows", flows), ("components", components)):
+            refs = inv.get(key) or []
+            if not isinstance(refs, list):
+                err.append((M, f"{f}.{key}", "must be a list of ids"))
+                continue
+            for ref in refs:
+                if str(ref) not in known:
+                    err.append((M, f"{f}.{key}", f"`{ref}` is not a declared {key[:-1]}"))
         if not inv.get("required_controls"):
             err.append((M, f + ".required_controls", "empty: an invariant needs at least one control to verify"))
         else:
