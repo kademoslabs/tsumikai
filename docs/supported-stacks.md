@@ -99,8 +99,11 @@ framework; it does not close it.
 - **Pattern-based extractors read one file at a time.** For the non-Python stacks, a router mounted or
   protected in another file, a handler defined in another file, chi's nested `Route(func…)` blocks and
   Laravel middleware set in a controller constructor are not seen. The usual effect is a missing-evidence
-  amber, cleared by a bound test or an assumption. Routes registered dynamically can be missed entirely.
+  amber, cleared by a bound test or an assumption. Routes registered dynamically can be missed entirely,
+  and so can a chi route registered through a chained `With(…).Get(…)`.
   An OpenAPI document that lists them narrows that, as far as the document is complete.
+  The [go-chi fixture](../examples/go-chi/README.md) records the expected and the extracted routes for a
+  chi router split across files.
 - **Python call following** resolves the repository's own functions by import. It does not follow method
   calls on objects.
 - **No data-flow graph.** tsumikai models routes, cloud resources, workflows and declared invariants. It
