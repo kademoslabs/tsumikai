@@ -140,7 +140,7 @@ To bind the results to a revision, add a suite property
 
 ## Run it from a clean checkout
 
-From the repository root, after installing tsumikai as described in the [README](../README.md#install):
+From the repository root, install tsumikai from the checkout and run the check:
 
 ```bash
 python -m pip install -e .
@@ -172,12 +172,18 @@ The unmatched identity earns no evidence:
   threats: 0 blocking, 1 need review, 0 advisory, 0 accepted, 0 baseline debt, 1 mitigated; 0 coverage gap(s)
 ```
 
-The verbose reason, with the exact ID that was expected, is in the JSON report (`--json report.json`).
-`tsumikai explain TSM-…` also shows the unmatched binding:
+The full reason, with the exact ID that was expected, is in the notes of the Markdown report
+(`--report report.md`) and the JSON report (`--json report.json`):
 
 ```text
 main_test.go:9 `TestExportDeniesOtherTenant` is bound to CTL-TENANT-ISOLATION but no JUnit result
 matched it. Expected example.com/exportsvc::TestExportDeniesOtherTenant.
+```
+
+`tsumikai explain TSM-…` names the test and its outcome, but not the expected ID:
+
+```text
+[test-not-run] TestExportDeniesOtherTenant is bound to this control but has no matching JUnit result for this revision  (main_test.go:9)
 ```
 
 Both commands are checked automatically by `tests/test_gate.py`.
@@ -192,7 +198,7 @@ Both commands are checked automatically by `tests/test_gate.py`.
 | `not-run` but the ID looks right | The XML was written before the test, or the result came from another revision and was ignored as stale. | Regenerate the XML after the test run; check the `tsumikai.revision` property against the revision under review. |
 | `errored` or `skipped` | A fixture broke, or the test was skipped. | No credit. Fix the run; a skipped test never proves a control. |
 | `failed` | A matching testcase contains `<failure>`. | Red. Fix the control or the test; a passing retry does not erase the failure. |
-| Binding is bound to an element that is not extracted | The route in the comment does not match the extracted route. | Check the route spelling in the report's element list. Go `:id` and `{id}` both normalise to `{id}`. |
-| Files are not evaluated at all | The example was copied as untracked files into a git working tree. | Stage them with `git add` so `DirTree` sees them, or run the check outside a git repository. |
+| `binds a test to … which is not an element tsumikai extracted` | The route in the comment does not match the extracted route. | Write the route as the report lists it. Parameters use braces: a route registered as `/exports/:id` is bound as `/exports/{id}`. A binding written with `:id` earns no credit. |
+| Files are not evaluated at all | The example was copied as untracked files into a git working tree. | Stage them with `git add` so they are read, or run the check outside a git repository. |
 
 **Next:** [Evidence rules](evidence.md) · [Control cookbook](controls.md)
