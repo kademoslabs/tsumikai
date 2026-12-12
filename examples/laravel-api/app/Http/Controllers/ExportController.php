@@ -4,9 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Export;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Gate;
 
-class ExportController extends Controller
+class ExportController extends Illuminate\Routing\Controller
 {
     public function __construct()
     {
