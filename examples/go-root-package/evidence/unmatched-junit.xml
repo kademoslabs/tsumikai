@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Same test name, different package identity. This is what an unmatched test
+     identity looks like: nothing to match on in a root package, so no evidence. -->
+<testsuites>
+  <testsuite name="example.com/exportsvc/other" tests="1" failures="0" errors="0" skipped="0" time="0.01">
+    <testcase classname="example.com/exportsvc/other" name="TestExportDeniesOtherTenant" time="0.00"/>
+  </testsuite>
+</testsuites>

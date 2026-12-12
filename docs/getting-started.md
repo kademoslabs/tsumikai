@@ -150,6 +150,84 @@ tsumikai check --base origin/main --junit junit.xml
 The comparison is against the merge base with `origin/main`, so unrelated changes on the target branch
 are not attributed to yours. Use a fresh results path for every run.
 
+### Which files a local assessment reads
+
+When the head is a working tree (the default, without `--head`), tsumikai reads the files Git tracks.
+`--full` changes how much of that snapshot is reviewed, not which files are visible: it reviews the
+whole tracked working tree instead of the diff against a base.
+
+| State | What it means | Included in a local assessment? |
+|---|---|---|
+| **Tracked** | Git knows the path in the index or `HEAD`. | Yes. tsumikai reads its current working-tree content, so uncommitted edits are included. |
+| **Modified** | A tracked file with edits that are not staged yet. | Yes, at the edited content. |
+| **Staged** | A change recorded in the index with `git add`. | Yes. Staging a new file is what makes it tracked and visible. |
+| **Untracked** | A file on disk that has never been added to Git. | No. tsumikai skips it and says so in every output format. The count covers files tsumikai would read (source code, Terraform, workflows, API contracts and `.tsumikai/`); other untracked files and ignored files are not listed. |
+
+A new file therefore enters the assessment only after `git add`. Staging does not approve the file; it
+only makes it part of what tsumikai can inspect. If you use `--head <ref>` instead of the working tree,
+only files in that commit are read, so a new file must be committed as well as staged.
+
+#### Example: a new file before and after staging
+
+Create a new FastAPI route in `example.py` beside the application code:
+
+```python
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.get("/example")
+def example():
+    return {"ok": True}
+```
+
+Check the working tree before staging. `git status --short` shows `??` for an untracked file, and the
+new route is absent from the report:
+
+```bash
+$ git status --short
+?? example.py
+$ tsumikai check --full
+...
+  not evaluated: 1 untracked file(s) (example.py). Stage them with `git add` to include them.
+  threats: 0 blocking, 3 need review, ... 0 coverage gap(s)
+```
+
+The `not evaluated` line says why the file is missing. The Markdown report carries the same note, the
+JSON output lists the paths under `untracked`, and `tsumikai doctor` shows them before a check.
+
+Now stage the file and repeat the check. The working tree is unchanged, but the file is now part of the
+snapshot, so the new route appears and adds its own finding:
+
+```bash
+$ git add example.py
+$ git status --short
+A  example.py
+$ tsumikai check --full
+...
+  🟡 Unauthenticated access to GET /example [high, new]
+       why:    no evidence of the control for a high threat
+       clears: `get_current_user` on the handler, or a passing test bound with
+               `@pytest.mark.tsumikai(control="CTL-AUTHN", route="GET /example")` ...
+  threats: 0 blocking, 4 need review, ... 0 coverage gap(s)
+```
+
+The exact threat depends on your model and code. The change in scope is the point: before staging, the
+route did not exist as far as the assessment was concerned; after staging, it is reviewed and can raise
+or worsen a finding.
+
+If a recently created file is still missing from the report:
+
+1. Run `git status --short`. A leading `??` means the file is untracked; ` M` means a tracked file has
+   unstaged edits (it is included); `M ` or `A ` means the change is staged (also included).
+2. Run `git add <path>` and repeat the check. For a check with `--head <ref>`, commit the file too.
+3. Run `tsumikai doctor`. It lists untracked source files that will not be evaluated.
+4. Check whether the file is ignored with `git check-ignore -v <path>`. Ignored files are neither
+   evaluated nor listed as untracked. Nor are untracked files of a type tsumikai does not read.
+5. If the file is included but unsupported, the report shows a coverage gap rather than omitting it.
+   See [Supported stacks and limits](supported-stacks.md).
+
 To see what the change reaches, including routes it did not edit:
 
 ```bash

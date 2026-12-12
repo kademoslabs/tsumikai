@@ -15,6 +15,7 @@ from tsumikai.model import fingerprint
 from tsumikai.trees import DirTree
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "exports-api"
+GO_ROOT = Path(__file__).parent.parent / "examples" / "go-root-package"
 TODAY = dt.date(2026, 12, 11)
 
 NEW_ROUTE = '''
@@ -537,6 +538,26 @@ def test_go_chi_example_records_current_cross_file_extraction_limits():
                for r in observed.values())
 
 
+def test_go_root_package_test_needs_explicit_junit_binding(tmp_path):
+    root = tmp_path / "go-root-package"
+    shutil.copytree(GO_ROOT, root)
+    t = DirTree(str(root))
+    cfg = engine.load_config(t, None, TODAY, None)
+    errors, _ = validate.check(cfg)
+    assert not errors, errors
+    matched = engine.run(t, None, cfg, head_sha="abc1234",
+                         junit_paths=[str(root / "evidence" / "junit.xml")])
+    assert matched["verdict"] == "green"
+    assert [(b["control"], b["target"], b["outcome"]) for b in matched["bindings"]] == [
+        ("CTL-TENANT-ISOLATION", "route:GET /api/exports/{id}", "passed")]
+    unmatched = engine.run(t, None, cfg, head_sha="abc1234",
+                           junit_paths=[str(root / "evidence" / "unmatched-junit.xml")])
+    assert unmatched["verdict"] == "amber"
+    assert [b["outcome"] for b in unmatched["bindings"]] == ["not-run"]
+    assert any("no JUnit result matched" in n and "example.com/exportsvc::TestExportDeniesOtherTenant" in n
+               for n in unmatched["notes"])
+
+
 def test_route_known_only_from_an_api_contract_needs_proof(pr):
     base, head = pr
     (head / "openapi.yaml").write_text(
@@ -669,6 +690,69 @@ def _download(pr, test=NEW_ROUTE_TEST):
     append(head / "app/main.py", NEW_ROUTE.replace("tenant_id=None", "tenant_id=tenant_scope(user)"))
     append(head / "tests/test_exports.py", test)
     return base, head
+
+
+METADATA = "route:GET /exports/{export_id}"
+DOWNLOAD = "route:GET /exports/{export_id}/download"
+TENANT = "CTL-TENANT-ISOLATION"
+
+
+def _tenant_threat(r, element):
+    return next(t for t in r["threats"] if t["element_id"] == element and t["control_id"] == TENANT)
+
+
+def _tenant_gate_item(r, element):
+    return next((g for g in r["gate_items"]
+                 if g.get("element") == element and g.get("control") == TENANT), None)
+
+
+def test_metadata_evidence_cannot_satisfy_the_download_operation(pr):
+    base, head = _download(pr)                 # both operations exist in the head fixture
+    r = check(base, head)                      # the JUnit evidence only covers the metadata test
+    assert _tenant_threat(r, METADATA)["status"] == "verified"
+    assert _tenant_threat(r, DOWNLOAD)["status"] == "unverified"
+    assert r["verdict"] == "amber"
+    targets = {b["target"] for b in r["bindings"] if b["control"] == TENANT
+               and b["test"] in ("test_get_export_denies_other_tenant", "test_download_denies_other_tenant")}
+    assert targets == {METADATA, DOWNLOAD}     # each operation has its own binding identity
+    g = _tenant_gate_item(r, DOWNLOAD)
+    assert g["level"] == "review" and g["reason"] == "mandatory control lacks passing evidence for this revision"
+    assert _tenant_gate_item(r, METADATA) is None
+
+
+def test_a_download_operation_with_no_test_bound_stays_unresolved(pr):
+    base, head = _download(pr, test="")        # the route exists; nobody wrote a test for it
+    r = check(base, head)
+    assert not [b for b in r["bindings"] if b["target"] == DOWNLOAD]
+    assert _tenant_threat(r, METADATA)["status"] == "verified"   # a passing metadata test changes nothing here
+    download = _tenant_threat(r, DOWNLOAD)
+    assert (download["status"], r["verdict"]) == ("unverified", "amber")
+    assert any("(none bound)" in e["detail"] for e in download["evidence"])
+    g = _tenant_gate_item(r, DOWNLOAD)
+    assert g["level"] == "review" and g["reason"] == "mandatory control lacks passing evidence for this revision"
+    assert 'route="GET /exports/{export_id}/download"' in g["clears"]      # says which test to write
+    assert _tenant_gate_item(r, METADATA) is None
+
+
+@pytest.mark.parametrize("case,status,verdict", [
+    ("", "verified", "green"),
+    ("<failure/>", "failed", "red"),
+    ("<skipped/>", "unverified", "amber"),
+])
+def test_download_evidence_is_evaluated_only_for_the_download_operation(pr, tmp_path, case, status, verdict):
+    base, head = _download(pr)
+    r = check(base, head, junit=junit_with(tmp_path, DL % case))
+    assert _tenant_threat(r, METADATA)["status"] == "verified"   # metadata keeps its own passing evidence
+    download = _tenant_threat(r, DOWNLOAD)
+    assert (download["status"], download["severity"], r["verdict"]) == (status, "critical", verdict)
+    g = _tenant_gate_item(r, DOWNLOAD)
+    if verdict == "green":
+        assert g is None
+    elif verdict == "red":
+        assert g["level"] == "block" and g["reason"] == "the verification test for this control failed on this revision"
+    else:
+        assert g["level"] == "review" and g["reason"] == "mandatory control lacks passing evidence for this revision"
+    assert _tenant_gate_item(r, METADATA) is None
 
 
 def test_fixture_error_is_unverified_not_a_failed_control(pr, tmp_path):
@@ -1014,9 +1098,13 @@ def test_doctor_and_untracked_files(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "fastapi routes: supported" in out and "3 of 3 required control tests are bound" in out
     (repo / "billing.py").write_text(DJANGO_VIEW)                    # not staged
+    (repo / "notes.txt").write_text("scratch\n")                     # a type tsumikai does not read: not counted
     assert main(["check", "--repo", str(repo), "--full", "--junit", str(JUNIT)]) == 0
+    assert "not evaluated: 1 untracked file(s) (billing.py)" in capsys.readouterr().out        # console says so too
     assert main(["check", "--repo", str(repo), "--full", "--junit", str(JUNIT), "--format", "markdown"]) == 0
     assert "1 untracked file(s) were not evaluated (billing.py)" in capsys.readouterr().out
+    assert main(["check", "--repo", str(repo), "--full", "--junit", str(JUNIT), "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["untracked"] == ["billing.py"]
     run("add", "-A")
     assert main(["doctor", "--repo", str(repo)]) == 1
     assert "Django: UNSUPPORTED" in capsys.readouterr().out

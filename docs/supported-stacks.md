@@ -127,13 +127,16 @@ framework; it does not close it.
 - **Assertion checks are shallow and pytest-only.** A test with no assertion earns no credit, but a test
   that asserts the wrong thing still passes.
 - **Retries** count as failures only when the runner records them in the XML.
-- **Go tests in a module's root package** have no directory to match on; bind them with `junit=`.
+- **Go tests in a module's root package** have no directory to match on; bind them with `junit=`
+  ([worked example](../examples/go-root-package), [guide](go-root-package.md)).
 - **Deployment identity**, that the artefact deployed is the one reviewed, is not checked.
 
 **Operation**
 
-- **Only tracked files are evaluated** when the head is a working tree. Untracked source files are
-  counted in a note on every run; stage them to include them.
+- **Only tracked files are evaluated** when the head is a working tree. Uncommitted edits to tracked
+  files and staged new files are included; untracked files are not. Every output format says how many
+  untracked files tsumikai would otherwise read were skipped, and `tsumikai doctor` lists them. Stage
+  them with `git add` to include them. [Details](getting-started.md#which-files-a-local-assessment-reads).
 - **No monorepo mode.** One `.tsumikai/` describes one service.
 - **No ticketing integration.** The JSON output carries stable threat IDs for you to build one.
 

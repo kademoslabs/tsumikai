@@ -1,6 +1,6 @@
-# Tsumikai
+# tsumikai
 
-![CircleCI](https://img.shields.io/circleci/build/github/kademoslabs/tsumikai)
+[![CircleCI](https://dl.circleci.com/status-badge/img/gh/kademoslabs/tsumikai/tree/main.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/kademoslabs/tsumikai/tree/main)
 [![License](https://img.shields.io/github/license/kademoslabs/tsumikai)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![Threat model: STRIDE](https://img.shields.io/badge/threat%20model-STRIDE-informational)](docs/reference.md#threat-rules)
@@ -146,6 +146,10 @@ python -m pytest --junitxml=junit.xml
 tsumikai check --base origin/main --junit junit.xml
 ```
 
+Staging matters: a local assessment reads tracked files only. A new file stays out until `git add`, and
+`tsumikai doctor` lists any untracked files it will not evaluate. Staging includes the file but does not
+approve it. See [Which files a local assessment reads](docs/getting-started.md#which-files-a-local-assessment-reads).
+
 **4. Clear an amber result** by binding a test to the control and the route:
 
 ```python
@@ -261,6 +265,7 @@ to the Claude API**, so it runs only when you invoke it.
 | Wire a pipeline or a deployment gate | [CI and deployment runbook](docs/ci.md) |
 | Refine a story, describe a change, file a ticket | [Story, change and risk templates](docs/templates.md) |
 | Know exactly what counts as evidence | [Evidence rules](docs/evidence.md) |
+| Bind a Go test in a module root package | [Go root-package example](docs/go-root-package.md) |
 | Look up a flag, a setting, a rule or the JSON output | [Reference](docs/reference.md) |
 | Check whether my stack is supported | [Supported stacks and limits](docs/supported-stacks.md) |
 | Maintain tsumikai | [Acceptance scenarios](docs/scenarios.md) |
@@ -273,6 +278,9 @@ The ones that matter most before you rely on a green:
 
 - **Static analysis shows a control is applied, not that its logic is right.** That is why the mandatory
   controls need a passing test.
+- **A local assessment reads tracked files only.** Uncommitted edits to tracked files are included, but a
+  new file is not part of the working-tree snapshot until you stage it with `git add`. Staging makes it
+  visible, not approved. [Details](docs/getting-started.md#which-files-a-local-assessment-reads).
 - **Outside Python, extractors read one file at a time.** A router mounted or protected in another file
   is not seen. The usual result is an amber asking for a test.
 - **There is no data-flow graph.** Queues, workers and trust boundaries are not derived from code. Record
