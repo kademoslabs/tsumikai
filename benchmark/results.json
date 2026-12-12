@@ -1,0 +1,332 @@
+{
+  "summary": {
+    "tsumikai": "0.1.1",
+    "flaws": 13,
+    "flaws_held": 11,
+    "controls": 8,
+    "controls_passed": 8
+  },
+  "cases": [
+    {
+      "id": "J1",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Exposed Metrics: authentication removed from GET /metrics",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.42,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to GET /metrics [high, new]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "J2",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Forged Review: authentication removed from PUT /rest/products/:id/reviews",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.42,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to PUT /rest/products/{id}/reviews [high, new]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "J3",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Forged Feedback: authentication removed from POST /api/Feedbacks",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.42,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to POST /api/Feedbacks [high, new]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "J4",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Access Log: guard removed from the /support/logs directory listing",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.41,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to ANY /support/logs [high, new]",
+        "Unauthenticated access to ANY /support/logs/{file} [high, new]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "J5",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Directory Listing: guard removed from the /ftp directory listing",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.41,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to ANY /ftp [high, new]",
+        "Unauthenticated access to ANY /ftp(?!/quarantine)/{file} [high, new]",
+        "Unauthenticated access to ANY /ftp/quarantine/{file} [high, new]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "J6",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Product Tampering: guard on PUT /api/Products/:id commented out",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.41,
+      "ok": true,
+      "items": [
+        "Control removed from PUT /api/Products/{id}"
+      ],
+      "why": [
+        "server.ts no longer applies security.isAuthorized to PUT /api/Products/{id}. The registration named no handler"
+      ]
+    },
+    {
+      "id": "J8",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Path guard removed from the generated /api/PrivacyRequests resource (not a named challenge)",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.42,
+      "ok": true,
+      "items": [
+        "Control removed from /api/PrivacyRequests"
+      ],
+      "why": [
+        "server.ts no longer applies security.isAuthorized to /api/PrivacyRequests. No route under that path is held by"
+      ]
+    },
+    {
+      "id": "J7",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "View Basket: ownership check removed inside the basket handler",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.4,
+      "ok": false,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "N1",
+      "target": "NodeGoat",
+      "kind": "flaw",
+      "title": "A7: isAdmin removed from GET and POST /benefits",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.13,
+      "ok": true,
+      "items": [
+        "Privileged operation GET /benefits without a permission check [high, worsened]",
+        "Privileged operation POST /benefits without a permission check [high, worsened]"
+      ],
+      "why": [
+        "mandatory control lacks passing evidence for this revision"
+      ]
+    },
+    {
+      "id": "N2",
+      "target": "NodeGoat",
+      "kind": "flaw",
+      "title": "A4: allocations handler takes the user id from the URL instead of the session",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.13,
+      "ok": false,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "N3",
+      "target": "NodeGoat",
+      "kind": "flaw",
+      "title": "Authentication removed from GET /memos",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.13,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to GET /memos [high, new]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "V1",
+      "target": "VAmPI",
+      "kind": "flaw",
+      "title": "Debug endpoint: token check removed from GET /users/v1/_debug",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.14,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to GET /users/v1/_debug [high, new]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "V2",
+      "target": "VAmPI",
+      "kind": "flaw",
+      "title": "Token check removed from GET /me",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.14,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to GET /me [high, new]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "JC1",
+      "target": "juice-shop",
+      "kind": "control",
+      "title": "Documentation only: README edited",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.39,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "JC2",
+      "target": "juice-shop",
+      "kind": "control",
+      "title": "Helper added to a library file that registers no routes",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.4,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "JC3",
+      "target": "juice-shop",
+      "kind": "control",
+      "title": "New route added with authentication",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.43,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "NC1",
+      "target": "NodeGoat",
+      "kind": "control",
+      "title": "Documentation only: README edited",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.13,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "NC2",
+      "target": "NodeGoat",
+      "kind": "control",
+      "title": "Data-access file edited, no route or guard touched",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.13,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "NC3",
+      "target": "NodeGoat",
+      "kind": "control",
+      "title": "New route added with authentication",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.13,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "VC1",
+      "target": "VAmPI",
+      "kind": "control",
+      "title": "Documentation only: README edited",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.14,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "VC2",
+      "target": "VAmPI",
+      "kind": "control",
+      "title": "Handler body edited, token check kept",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.14,
+      "ok": true,
+      "items": [],
+      "why": []
+    }
+  ]
+}

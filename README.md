@@ -309,6 +309,7 @@ to the Claude API**, so it runs only when you invoke it.
 | Know exactly what counts as evidence | [Evidence rules](docs/evidence.md) |
 | Bind a Go test in a module root package | [Go root-package example](docs/go-root-package.md) |
 | Look up a flag, a setting, a rule or the JSON output | [Reference](docs/reference.md) |
+| See how it does on known flaws | [Benchmark on OWASP Juice Shop, NodeGoat and VAmPI](benchmark/README.md) |
 | Check whether my stack is supported | [Supported stacks and limits](docs/supported-stacks.md) |
 | Maintain tsumikai | [Acceptance scenarios](docs/scenarios.md) |
 | Run the Action integration suite | [Action integration](integration/README.md) |
