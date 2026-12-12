@@ -10,6 +10,7 @@ Start with the guide that matches what you are doing. Each page stands on its ow
 | Understand an amber, red or error result and clear it | [Reading and clearing a decision](decisions.md) | 10 min |
 | Write the test that proves a control | [Control cookbook](controls.md) | 10 min |
 | Describe my service, own debt and exceptions | [Service model and risk ownership](model.md) | 15 min |
+| Model components, data flows and trust boundaries | [Cross-component architecture](architecture.md) | 10 min |
 | Wire a pipeline or a deployment gate | [CI and deployment runbook](ci.md) | 15 min |
 | Refine a story, describe a change, file a ticket | [Story, change and risk templates](templates.md) | 5 min |
 

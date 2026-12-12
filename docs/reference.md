@@ -17,6 +17,7 @@ Commands, exit codes, configuration, threat rules and the JSON output.
 |---|---|
 | [`tsumikai check`](#tsumikai-check) | Threat-model a change, or the whole repository, and decide. |
 | `tsumikai impact [--format json]` | What a change affects: routes added, edited and removed, routes reached through changed functions (with the function names), invariants whose flow changed, and how many of the applicable controls are proven, observed or outstanding. Needs a base. |
+| `tsumikai architecture [--format json]` | The cross-component architecture a change touches: directly and indirectly affected components, flows, trust boundaries, invariants, unresolved assumptions and cycles. |
 | `tsumikai doctor [--repo DIR]` | Readiness check: git history, comparison target, `.tsumikai/` validity, what can and cannot be analysed, which required control tests are bound. Exits 1 if it finds a problem. Never gates. |
 | `tsumikai explain <TSM-ID>` | One threat: why it was raised, the evidence considered, the bound tests, and what clears it. A unique prefix of the ID is enough. |
 | `tsumikai coverage` | Files analysed and not analysed, each element's controls with their status, categories ruled out and why, and every bound test. |
@@ -53,7 +54,7 @@ or detected, `explain` and `coverage` review the whole repository.
 | `--base-tf-plan FILE` | The same for the base revision, to compare plan with plan. |
 | `--findings FILE` | SARIF from an external scanner. Repeatable. |
 | `--hypotheses FILE` | JSON list of proposed scenarios. |
-| `--reviewed-by ID` | A designated reviewer approved this change, as attested by the pipeline. Clears coverage gaps, removed guard registrations and hypotheses only. |
+| `--reviewed-by ID` | A designated reviewer approved this change, as attested by the pipeline. Clears coverage gaps, removed guard registrations, hypotheses and architecture review items only. |
 | `--inputs-approved-by ID` | A code owner approved this revision's `.tsumikai/` edits, as verified by the pipeline. Used only with policy `inputs_from: head-if-codeowners`. |
 
 **Output**
@@ -98,7 +99,10 @@ rather than fall back to a default.
 | `routes.public[]` | list | `route`, `approved_by`, `reason`. Without `approved_by` the route must still authenticate. |
 | `conventions.<name>` | map | `markers` (names recognised as the control), `strict` (bool), `example` (snippet shown in remediation). Names: `authentication`, `authorization`, `tenant_isolation`, `audit_logging`, `rate_limiting`, `input_validation`. |
 | `assumptions[]` | list | `id`, `control`, `scope` (route globs), `statement`, `confirmed_by`, `review_by` (date). |
-| `invariants[]` | list | `id`, `statement`, `applies_to`, `required_controls`, `severity`, `owner`. `required_controls` is a list of control IDs (all required) or nested `all_of` / `any_of` groups. See [Invariants](model.md#invariants) and [Combining controls](model.md#combining-controls). |
+| `components[]` | list | `id`, `type` (`service`, `worker`, `queue`, `data_store`, `database`, `storage`, `external`, `infrastructure`), `name`, `paths` (repository globs), `description`. See [Cross-component architecture](architecture.md). |
+| `flows[]` | list | `id`, `source` and `destination` (component ids), `data`, `origin` (`declared`, `observed`, `inferred`), `confidence` (`confirmed`, `provisional`), `description`. An inferred flow is always provisional. |
+| `trust_boundaries[]` | list | `id`, `name`, `components` (member ids), `description`. A flow crosses a boundary when exactly one endpoint is a member. |
+| `invariants[]` | list | `id`, `statement`, `applies_to`, `flows`, `components`, `required_controls`, `severity`, `owner`. One of `applies_to`, `flows` or `components` is required. `required_controls` is a list of control IDs (all required) or nested `all_of` / `any_of` groups. See [Invariants](model.md#invariants) and [Combining controls](model.md#combining-controls). |
 | `controls.<CTL-ID>` | map | Controls defined by this repository: `name` and `enforce` (required), `acceptance`, `stride`, `cwe`, `mitigation`, `residual`, `test`. Cannot redefine a built-in control. See [Defining your own controls](model.md#defining-your-own-controls). |
 | `scope.ignore` | globs | Paths owners assert are out of scope. |
 
@@ -212,6 +216,7 @@ Written by `--json FILE` or `--format json`. `schema_version` is `2`.
 | `evidence_inputs` | The JUnit, plan, SARIF and hypotheses files and attestations supplied. |
 | `gate_items[]` | Each reason for amber or red: `level` (`block` or `review`), `fingerprint`, `control`, `rule`, `element`, `title`, `reason`, `clears`. |
 | `impact` | For a change review: `files_changed`, `routes_added`, `routes_changed_directly`, `routes_affected_indirectly` (each with `via`, the changed functions it reaches), `routes_removed`, `other_elements_changed`, `invariants_affected`, and the `controls_*` counts. `null` in a full review. |
+| `architecture` | When components, flows or boundaries are declared: counts, `direct_components`, `upstream_components`, `downstream_components`, `indirect_components` (with `direction`, `hops` and `via`), `flows_affected`, added/removed/changed `flows_*` and `components_*`, `flows_detached` (still declared, endpoint component gone), `declared` (the graph itself: `components`, `flows` with `crosses`, `boundaries`), `boundaries_*` and `boundaries_crossed`, `invariants`, `controls_to_reassess`, `unresolved_assumptions`, `cycles`, `unmapped_files`. Also present as `impact.architecture` for a change review. |
 | `untracked[]` | Untracked files in the working tree that tsumikai would read and did not evaluate. Empty when the head is a git ref. |
 | `capabilities[]` | What was recognised in the whole repository: `component`, `state` (`supported`, `partial`, `inventory_only`, `unsupported`, `unknown`, `excluded`), `reason`. |
 | `contract` | When an OpenAPI document is present: `correlated`, `undocumented` and `unimplemented` operations. |

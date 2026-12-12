@@ -214,6 +214,18 @@ def cmd_coverage(a) -> int:
     return 0
 
 
+def cmd_architecture(a) -> int:
+    """Show the cross-component architecture impact of a change (or the whole repository with --full)."""
+    try:
+        r, _ = _run(a, default_full=True)
+    except RunError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    print(json.dumps(r["architecture"], indent=2) if getattr(a, "format", None) == "json"
+          else report.architecture(r))
+    return 0
+
+
 def cmd_impact(a) -> int:
     """What the change affects: routes edited, routes reached through changed code, and control evidence."""
     try:
@@ -429,7 +441,8 @@ def _scope_args(c) -> None:
     c.add_argument("--findings", action="append", help="SARIF from an external scanner (repeatable)")
     c.add_argument("--hypotheses", help="JSON list of proposed (e.g. AI-generated) threat scenarios")
     c.add_argument("--reviewed-by", help="identity of a designated reviewer who approved this change, as "
-                   "attested by the pipeline; clears coverage gaps and hypotheses only")
+                   "attested by the pipeline; clears coverage gaps, removed guard registrations, hypotheses "
+                   "and architecture review items")
     c.add_argument("--inputs-approved-by", help="identity of the code owner whose approval of this revision's "
                    ".tsumikai/ edits the pipeline has verified; only used with policy inputs_from: head-if-codeowners")
     c.add_argument("--today", help=argparse.SUPPRESS)
@@ -469,6 +482,12 @@ def main(argv=None) -> int:
     _scope_args(m)
     m.add_argument("--format", choices=["console", "json"], default="console")
     m.set_defaults(fn=cmd_impact)
+
+    ar = sub.add_parser("architecture", help="show the cross-component architecture: components, flows "
+                        "and trust boundaries a change touches")
+    _scope_args(ar)
+    ar.add_argument("--format", choices=["console", "json"], default="console")
+    ar.set_defaults(fn=cmd_architecture)
 
     d = sub.add_parser("doctor", help="check that a repository is ready and show what tsumikai cannot analyse in it")
     d.add_argument("--repo", default=".")

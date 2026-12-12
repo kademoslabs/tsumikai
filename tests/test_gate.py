@@ -1419,3 +1419,362 @@ def test_model_defined_controls_are_validated_and_listed(tmp_path, capsys):
     assert "CTL-SCOPED-LINK" in capsys.readouterr().out
     assert main(["controls", "CTL-SCOPED-LINK", "--repo", str(tmp_path)]) == 0
     assert "Defined in .tsumikai/model.yaml" in capsys.readouterr().out
+
+
+# ------------------------------------------------ cross-component architecture
+
+NO_ARCH_MODEL = """version: 1
+service: {name: exports-api, owners: ["@acme/exports-team"], exposure: internet, multi_tenant: true}
+assets:
+  - {id: tenant-exports, sensitivity: restricted, tenant_scoped: true, routes: ["/exports*"]}
+routes:
+  privileged: ["/admin/*"]
+conventions:
+  authentication: {markers: [get_current_user, require_role]}
+  authorization: {markers: [require_role]}
+  tenant_isolation: {markers: [tenant_scope]}
+  audit_logging: {markers: [audit_log]}
+  rate_limiting: {markers: [limiter.limit]}
+  input_validation: {markers: [validate_body]}
+scope: {ignore: ["evidence/**"]}
+"""
+
+ARCH_DECLARATIONS = """components:
+  - {id: exports-api, type: service, paths: ["app/main.py"]}
+  - {id: admin-api, type: service, paths: ["app/admin.py"]}
+  - {id: shared-auth, type: service, paths: ["app/auth.py"]}
+  - {id: export-worker, type: worker, paths: ["app/worker.py"]}
+  - {id: export-queue, type: queue}
+  - {id: export-storage, type: data_store, paths: ["app/repo.py"]}
+flows:
+  - {id: export-request, source: exports-api, destination: export-queue, data: [tenant_identifier, export_identifier]}
+  - {id: export-processing, source: export-queue, destination: export-worker}
+  - {id: export-persistence, source: export-worker, destination: export-storage}
+  - {id: auth-to-exports, source: shared-auth, destination: exports-api}
+  - {id: auth-to-admin, source: shared-auth, destination: admin-api}
+trust_boundaries:
+  - {id: tenant-edge, name: Tenant to platform, components: [exports-api, admin-api]}
+  - {id: platform-data, name: Platform-managed data, components: [export-worker, export-storage]}
+"""
+
+ARCH_MODEL = NO_ARCH_MODEL + ARCH_DECLARATIONS
+
+
+def with_arch(pr):
+    base, head = pr
+    for d in (base, head):
+        (d / ".tsumikai/model.yaml").write_text(ARCH_MODEL)
+    return base, head
+
+
+def arch(r):
+    assert r["architecture"] is not None
+    return r["architecture"]
+
+
+def test_architecture_directed_flow_identifies_the_directly_modified_component(pr):
+    base, head = with_arch(pr)
+    (head / "app/worker.py").write_text("def run_once():\n    return 1\n")
+    r = check(base, head)
+    a = arch(r)
+    assert a["direct_components"] == ["export-worker"]
+    assert {"export-queue", "exports-api"} <= set(a["upstream_components"])
+    assert "export-storage" in a["downstream_components"]
+    assert {"export-request", "export-processing", "export-persistence"} <= set(a["flows_affected"])
+    assert {"tenant-edge", "platform-data"} <= set(a["boundaries_affected"])
+    assert not [g for g in r["gate_items"] if g["rule"].startswith("ARCH-")]
+    md = report.markdown(r)
+    assert "Cross-component architecture" in md and "Directly modified components" in md
+    assert "export-worker" in report.architecture(r) and "export-worker" in report.console(r)
+    assert any(row["rule"] == "ARCH-DATA-IN-TRANSIT" for row in r["stride"]["flow:export-processing"])
+    assert any(row["rule"] == "ARCH-BOUNDARY-MEMBERSHIP"
+               for row in r["stride"]["trust-boundary:platform-data"])
+    assert "STRIDE for <code>flow:export-processing</code>" in md and "flow carries" in md
+
+
+def test_architecture_worker_change_reopens_an_api_security_invariant(pr):
+    base, head = with_arch(pr)
+    inv = ("invariants:\n  - {id: INV-ARCH-001, statement: Tenant ownership survives export processing.,\n"
+           "     applies_to: [\"/exports*\"], flows: [export-processing],\n"
+           "     required_controls: [CTL-TENANT-ISOLATION], severity: critical}\n")
+    for d in (base, head):
+        append(d / ".tsumikai/model.yaml", inv)
+        (d / "app/worker.py").write_text("def run_once():\n    return None\n")
+    (head / "app/worker.py").write_text("def run_once():\n    return 'changed'\n")
+    r = check(base, head)
+    a = arch(r)
+    assert "INV-ARCH-001" in r["impact"]["invariants_affected"]
+    assert a["invariants"] == ["INV-ARCH-001"]
+    assert [c["control"] for c in a["controls_to_reassess"]] == ["CTL-TENANT-ISOLATION"]
+    g = item(r, "Invariant INV-ARCH-001")
+    assert r["verdict"] == "amber" and "invariant:INV-ARCH-001" in g["clears"]
+    assert "INV-ARCH-001" in r["impact"]["architecture"]["invariants"]
+
+
+def test_architecture_shared_dependency_affects_multiple_routes(pr):
+    base, head = with_arch(pr)
+    append(head / "app/auth.py", "\n# shared middleware changed\n")
+    r = check(base, head)
+    a = arch(r)
+    assert a["direct_components"] == ["shared-auth"]
+    assert {"exports-api", "admin-api"} <= set(a["downstream_components"])
+    assert {"auth-to-exports", "auth-to-admin"} <= set(a["flows_affected"])
+    indirect = {x["id"]: x for x in a["indirect_components"]}
+    assert indirect["exports-api"]["direction"] == "downstream"
+    assert indirect["admin-api"]["via"] == ["auth-to-admin"]
+
+
+def test_architecture_removed_data_flow_is_listed_and_reviewed(pr):
+    base, head = with_arch(pr)
+    m = head / ".tsumikai/model.yaml"
+    m.write_text(m.read_text().replace(
+        "  - {id: export-processing, source: export-queue, destination: export-worker}\n", ""))
+    r = check(base, head)
+    a = arch(r)
+    assert a["flows_removed"] == ["export-processing"]
+    assert {"export-queue", "export-worker"} <= set(a["direct_components"])
+    g = item(r, "Data flow `export-processing` was removed")
+    assert r["verdict"] == "amber" and g["level"] == "review" and g["rule"] == "ARCH-FLOW-REMOVED"
+    assert "--reviewed-by" in g["clears"] and "base branch" not in g["clears"]
+    reviewed = check(base, head, reviewed_by="@acme/appsec")
+    assert reviewed["verdict"] == "green"
+    assert not [x for x in reviewed["gate_items"] if x.get("rule", "").startswith("ARCH-")]
+    assert any(e["id"] == "flow:export-processing" and e["change"] == "removed"
+               for e in r["model_diff"])
+    assert "Removed data flows" in report.architecture(r)
+
+
+def test_architecture_changed_trust_boundary_is_listed_and_reviewed(pr):
+    base, head = with_arch(pr)
+    m = head / ".tsumikai/model.yaml"
+    m.write_text(m.read_text().replace("components: [export-worker, export-storage]",
+                                       "components: [export-storage]"))
+    r = check(base, head)
+    a = arch(r)
+    assert [row["id"] for row in a["boundaries_changed"]] == ["platform-data"]
+    assert "platform-data" in a["boundaries_affected"] and "export-worker" in a["direct_components"]
+    g = item(r, "Trust boundary `platform-data` changed")
+    assert r["verdict"] == "amber" and g["rule"] == "ARCH-BOUNDARY-CHANGED"
+    assert "Trust boundary `platform-data` changed" in report.markdown(r)
+
+
+def test_architecture_added_flow_to_external_component_is_reviewed(pr):
+    base, head = with_arch(pr)
+    m = head / ".tsumikai/model.yaml"
+    text = m.read_text().replace(
+        "flows:\n",
+        "  - {id: partner, type: external}\nflows:\n"
+        "  - {id: partner-egress, source: exports-api, destination: partner, data: [export_identifier]}\n", 1)
+    assert text != m.read_text()
+    m.write_text(text)
+    r = check(base, head)
+    a = arch(r)
+    assert a["flows_added"] == ["partner-egress"]
+    g = item(r, "Data flow `partner-egress` was added")
+    assert r["verdict"] == "amber" and g["level"] == "review" and g["rule"] == "ARCH-FLOW-ADDED"
+    assert "--reviewed-by" in g["clears"]
+    reviewed = check(base, head, reviewed_by="@acme/appsec")
+    assert reviewed["verdict"] == "green"
+    assert not [x for x in reviewed["gate_items"] if x.get("rule", "").startswith("ARCH-")]
+
+
+def test_architecture_added_trust_boundary_is_reviewed(pr):
+    base, head = with_arch(pr)
+    m = head / ".tsumikai/model.yaml"
+    m.write_text(m.read_text() + "  - {id: partner-zone, name: Partner zone, components: [export-storage]}\n")
+    r = check(base, head)
+    a = arch(r)
+    assert a["boundaries_added"] == ["partner-zone"]
+    g = item(r, "Trust boundary `partner-zone` was added")
+    assert r["verdict"] == "amber" and g["level"] == "review" and g["rule"] == "ARCH-BOUNDARY-ADDED"
+    assert "--reviewed-by" in g["clears"]
+    reviewed = check(base, head, reviewed_by="@acme/appsec")
+    assert reviewed["verdict"] == "green"
+    assert not [x for x in reviewed["gate_items"] if x.get("rule", "").startswith("ARCH-")]
+
+
+@pytest.mark.parametrize("key", ["components", "flows", "trust_boundaries"])
+def test_architecture_wrongly_shaped_head_model_falls_back_to_reviewed_model(pr, key):
+    base, head = with_arch(pr)
+    m = head / ".tsumikai/model.yaml"
+    m.write_text(m.read_text() + f"\n{key}: 5\n")   # last duplicate key wins in YAML
+    r = check(base, head)
+    assert r["verdict"] == "green"
+    assert arch(r)["components_declared"] == 6       # the reviewed (base) model still applies
+    assert any("wrongly shaped" in n and "reviewed model still applies" in n for n in r["notes"])
+
+
+def test_architecture_cli_command_and_full_review_has_no_direct_components(pr, capsys):
+    base, head = with_arch(pr)
+    append(head / "app/worker.py", "\ndef run_once():\n    return 1\n")
+    assert main(["architecture", "--repo", str(head), "--base-dir", str(base), "--junit", str(JUNIT)]) == 0
+    assert "Directly modified components" in capsys.readouterr().out
+    t = DirTree(str(head))
+    r = engine.run(t, None, engine.load_config(t, None, TODAY, None), junit_paths=[str(JUNIT)])
+    assert arch(r)["direct_components"] == []        # --full: nothing was "changed" by this review
+
+
+def test_architecture_unrelated_component_change_has_no_architecture_impact(pr):
+    base, head = with_arch(pr)
+    append(head / "README.md", "docs\n")
+    r = check(base, head)
+    a = arch(r)
+    assert a["direct_components"] == [] and a["indirect_components"] == []
+    assert a["flows_affected"] == [] and a["unmapped_files"] == []
+    assert not [g for g in r["gate_items"] if g["rule"].startswith("ARCH-")]
+    assert r["verdict"] == "green"
+
+
+def test_architecture_dependency_cycle_is_reported_and_traversal_is_bounded(pr):
+    base, head = with_arch(pr)
+    cycle = "  - {id: storage-to-api, source: export-storage, destination: exports-api}\n"
+    for d in (base, head):
+        m = d / ".tsumikai/model.yaml"
+        m.write_text(m.read_text().replace(
+            "  - {id: auth-to-exports, source: shared-auth, destination: exports-api}\n",
+            cycle + "  - {id: auth-to-exports, source: shared-auth, destination: exports-api}\n"))
+    append(head / "app/main.py", "\n# api changed\n")
+    r = check(base, head)
+    a = arch(r)
+    assert a["cycles"] and {"exports-api", "export-queue", "export-worker", "export-storage"} <= set(a["cycles"][0])
+    assert a["direct_components"] == ["exports-api"]
+    assert "exports-api" not in {x["id"] for x in a["indirect_components"]}
+    assert "export-storage" in a["downstream_components"]
+    assert "Dependency cycle" in report.architecture(r)
+
+
+def test_architecture_unresolved_component_reference_is_a_clear_input_error(pr, capsys):
+    base, head = with_arch(pr)
+    for d in (base, head):
+        m = d / ".tsumikai/model.yaml"
+        m.write_text(m.read_text().replace("destination: export-worker}", "destination: no-such-component}"))
+    code = main(["check", "--repo", str(head), "--base-dir", str(base), "--junit", str(JUNIT)])
+    err = capsys.readouterr().err
+    assert code == 3 and "execution=error" not in err
+    assert "no-such-component" in err and "not a declared component" in err
+
+
+def test_architecture_unresolved_boundary_and_invariant_references_are_input_errors(pr):
+    base, head = with_arch(pr)
+    for d in (base, head):
+        m = d / ".tsumikai/model.yaml"
+        m.write_text(m.read_text().replace("components: [export-worker, export-storage]",
+                                           "components: [export-worker, missing-member]"))
+        append(m, "invariants:\n  - {id: I, statement: s, flows: [missing-flow], "
+                  "required_controls: [CTL-AUTHN]}\n")
+    t = DirTree(str(head))
+    errors, _ = validate.check(engine.load_config(t, None, TODAY, None))
+    msgs = " | ".join(m for _, _, m in errors)
+    assert "missing-member" in msgs and "not a declared component" in msgs
+    assert "missing-flow" in msgs and "not a declared flow" in msgs
+
+
+def test_architecture_inferred_flow_is_never_confirmed(pr):
+    base, head = with_arch(pr)
+    for d in (base, head):
+        m = d / ".tsumikai/model.yaml"
+        m.write_text(m.read_text().replace("destination: admin-api}", "destination: admin-api, origin: inferred}"))
+    r = check(base, head)
+    a = arch(r)
+    unresolved = {x["id"]: x for x in a["unresolved_assumptions"]}
+    assert unresolved["auth-to-admin"]["confidence"] == "provisional"
+    assert any("auth-to-admin" in n and "do not treat it as a confirmed relationship" in n for n in r["notes"])
+    assert "Unresolved architectural assumptions" in report.markdown(r)
+
+
+def test_architecture_existing_applies_to_only_model_still_works(pr):
+    base, head = pr
+    for d in (base, head):
+        (d / ".tsumikai/model.yaml").write_text(NO_ARCH_MODEL)
+        append(d / ".tsumikai/model.yaml", INVARIANT)
+        (d / "app/worker.py").write_text("def run_once():\n    return None\n")
+    (head / "app/worker.py").write_text("def run_once():\n    return 'changed'\n")
+    r = check(base, head)
+    assert r["architecture"] is None
+    assert "INV-TENANT-001" in r["impact"]["invariants_affected"]
+    assert item(r, "Invariant INV-TENANT-001")["level"] == "review"
+    assert r["verdict"] == "amber"
+
+
+def arch_rules(r):
+    return sorted(g["rule"] for g in r["gate_items"] if g["rule"].startswith("ARCH-"))
+
+
+def test_architecture_flow_crossing_a_trust_boundary_gets_the_caller_check(pr):
+    base, head = with_arch(pr)
+    (head / "app/worker.py").write_text("def run_once():\n    return 1\n")
+    r = check(base, head)
+    crossing = r["stride"]["flow:export-processing"]  # queue (outside) -> worker (inside platform-data)
+    assert any(row["rule"] == "ARCH-BOUNDARY-CALLER" for row in crossing)
+    assert "crosses platform-data" in crossing[0]["reason"]
+    inside = r["stride"]["flow:export-persistence"]  # worker -> storage, both inside platform-data
+    assert not any(row["rule"] == "ARCH-BOUNDARY-CALLER" for row in inside)
+    assert "crosses" not in inside[0]["reason"]
+
+
+def test_architecture_removed_component_is_reviewed_and_its_flows_count_as_removed(pr):
+    base, head = with_arch(pr)
+    m = head / ".tsumikai/model.yaml"
+    text = m.read_text().replace('  - {id: export-storage, type: data_store, paths: ["app/repo.py"]}\n', "")
+    assert text != m.read_text()
+    m.write_text(text)
+    r = check(base, head)
+    a = arch(r)
+    assert a["components_removed"] == ["export-storage"] and a["flows_detached"] == ["export-persistence"]
+    assert r["verdict"] == "amber"
+    assert arch_rules(r) == ["ARCH-COMPONENT-REMOVED", "ARCH-FLOW-REMOVED"]
+    assert "--reviewed-by" in item(r, "Component `export-storage` was removed")["clears"]
+    assert item(r, "Data flow `export-persistence` no longer resolves")
+    assert "endpoint is no longer declared" in report.markdown(r)
+    assert check(base, head, reviewed_by="@acme/appsec")["verdict"] == "green"
+
+
+@pytest.mark.parametrize("old, new", [
+    ("{id: exports-api, type: service", "{id: exports-api, type: external"),
+    ('{id: export-worker, type: worker, paths: ["app/worker.py"]}', "{id: export-worker, type: worker}"),
+])
+def test_architecture_changed_component_type_or_paths_is_reviewed(pr, old, new):
+    base, head = with_arch(pr)
+    m = head / ".tsumikai/model.yaml"
+    assert old in m.read_text()
+    m.write_text(m.read_text().replace(old, new))
+    r = check(base, head)
+    assert r["verdict"] == "amber" and arch_rules(r) == ["ARCH-COMPONENT-CHANGED"]
+    assert check(base, head, reviewed_by="@acme/appsec")["verdict"] == "green"
+
+
+def test_architecture_added_component_alone_is_not_held(pr):
+    base, head = with_arch(pr)
+    m = head / ".tsumikai/model.yaml"
+    m.write_text(m.read_text().replace("flows:\n", "  - {id: partner, type: external}\nflows:\n", 1))
+    r = check(base, head)
+    assert arch(r)["components_added"] == ["partner"] and not arch_rules(r)
+
+
+def test_architecture_deleted_model_counts_as_removing_what_it_declared(pr):
+    base, head = with_arch(pr)
+    (head / ".tsumikai/model.yaml").unlink()
+    r = check(base, head)
+    assert r["verdict"] == "amber"
+    assert {"ARCH-FLOW-REMOVED", "ARCH-COMPONENT-REMOVED", "ARCH-BOUNDARY-CHANGED"} <= set(arch_rules(r))
+    assert any("is deleted in this revision" in n for n in r["notes"])
+
+
+def test_architecture_test_files_are_not_unmapped_and_quiet_changes_add_no_console_line(pr):
+    base, head = with_arch(pr)
+    (head / "tests/test_extra.py").write_text("def test_x():\n    assert True\n")
+    r = check(base, head)
+    assert arch(r)["unmapped_files"] == []
+    assert "architecture:" not in report.console(r)
+    (head / "app/extra.py").write_text("def helper():\n    return 1\n")
+    r = check(base, head)
+    assert arch(r)["unmapped_files"] == ["app/extra.py"]
+    assert "architecture:" in report.console(r)
+
+
+def test_architecture_command_lists_the_declared_graph(pr):
+    base, head = with_arch(pr)
+    text = report.architecture(check(base, head))
+    assert "Declared components" in text and "export-queue   queue" in text
+    assert "export-processing   export-queue -> export-worker   crosses platform-data" in text
+    assert "tenant-edge   admin-api, exports-api" in text

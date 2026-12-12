@@ -44,5 +44,43 @@ assumptions:
     confirmed_by: "@acme/platform"
     review_by: 2027-06-30
 
+# Owner-declared components. `paths` map a component to repository files so a change can name it.
+components:
+  - id: exports-api
+    type: service
+    name: Exports HTTP API
+    paths: ["app/main.py", "app/auth.py"]
+  - id: exports-repository
+    type: service
+    name: Shared repository and data-access layer
+    paths: ["app/repo.py"]
+  - id: exports-storage
+    type: data_store
+    name: Tenant export objects
+    paths: ["infra/main.tf"]
+
+# Directed flows between those components. See docs/architecture.md for the full example, including
+# an asynchronous worker and queue, and for how provenance is treated.
+flows:
+  - id: export-request
+    source: exports-api
+    destination: exports-repository
+    data: [tenant_identifier, export_identifier]
+    origin: declared
+    confidence: confirmed
+  - id: export-persistence
+    source: exports-repository
+    destination: exports-storage
+    data: [tenant_identifier, export_bytes]
+    origin: declared
+
+trust_boundaries:
+  - id: tenant-facing
+    name: Tenant-controlled requests
+    components: [exports-api]
+  - id: platform-data
+    name: Platform-managed storage
+    components: [exports-repository, exports-storage]
+
 scope:
   ignore: ["evidence/**"]

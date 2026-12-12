@@ -205,7 +205,7 @@ tsumikai does not query it. Two flags let the pipeline pass on what it has verif
 
 | Flag | The pipeline is saying | Effect |
 |---|---|---|
-| `--reviewed-by <identity>` | A designated reviewer approved this change (an approval rule, a label only that group can set). | Clears coverage gaps, removed guard registrations and hypotheses. Never clears missing test evidence, a failed test or a prohibited configuration. |
+| `--reviewed-by <identity>` | A designated reviewer approved this change (an approval rule, a label only that group can set). | Clears coverage gaps, removed guard registrations, hypotheses and architecture review items. Never clears missing test evidence, a failed test or a prohibited configuration. |
 | `--inputs-approved-by <identity>` | The Git host confirms a code owner approved this revision's `.tsumikai/` edits. | With policy `inputs_from: head-if-codeowners` and CODEOWNERS covering `.tsumikai/` on the target branch, the change's own model, exceptions and baseline are used. Without the flag they stay proposals. |
 
 Both are recorded in the decision. Pass them only from a step that has checked.
