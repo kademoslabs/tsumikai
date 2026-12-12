@@ -39,6 +39,9 @@ outputs:
   tm_update_needed:
     description: "'true' when the change adds elements the service model does not describe."
     value: ${{ steps.check.outputs.tm_update_needed }}
+  summary:
+    description: Path to a copy of the markdown the Action appended to the GitHub job summary.
+    value: ${{ steps.check.outputs.summary }}
 runs:
   using: composite
   steps:
@@ -65,4 +68,11 @@ runs:
         [ -n "$TSUMIKAI_REVIEWED_BY" ] && args+=(--reviewed-by "$TSUMIKAI_REVIEWED_BY")
         [ -n "$TSUMIKAI_INPUTS_APPROVED_BY" ] && args+=(--inputs-approved-by "$TSUMIKAI_INPUTS_APPROVED_BY")
         [ "$TSUMIKAI_ADVISORY" = "true" ] && args+=(--advisory)
-        tsumikai "${args[@]}"
+        status=0
+        tsumikai "${args[@]}" || status=$?
+        if [ -n "$GITHUB_STEP_SUMMARY" ] && [ -f "$GITHUB_STEP_SUMMARY" ]; then
+          summary="$(mktemp "${RUNNER_TEMP:-/tmp}/tsumikai-summary-XXXXXX.md")"
+          cp "$GITHUB_STEP_SUMMARY" "$summary"
+          echo "summary=$summary" >> "$GITHUB_OUTPUT"
+        fi
+        exit "$status"

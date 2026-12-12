@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -27,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--advisory", choices=("true", "false"), required=True)
     ap.add_argument("--decision", default="tsumikai-decision.json")
     ap.add_argument("--report", default="tsumikai-report.md")
+    ap.add_argument("--summary", default="",
+                    help="copy of the job summary exposed by the Action's summary output")
     a = ap.parse_args(argv)
 
     expected_outcome, execution, verdict, enforcement, heading = EXPECTED[a.scenario]
@@ -61,9 +62,15 @@ def main(argv: list[str] | None = None) -> int:
         if "advisory: not enforced" not in report_path.read_text():
             problems.append("the advisory report does not say it was not enforced")
 
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary and heading not in Path(summary).read_text():
-        problems.append("the GitHub job summary does not contain the decision heading")
+    # GITHUB_STEP_SUMMARY is per-step, so the Action captures its own summary and exposes the path.
+    if not a.summary:
+        problems.append("the Action did not expose the job summary it wrote")
+    else:
+        summary_path = Path(a.summary)
+        if not summary_path.exists():
+            problems.append(f"the captured job summary {summary_path} was not written")
+        elif heading not in summary_path.read_text():
+            problems.append("the captured job summary does not contain the decision heading")
     if problems:
         print(f"FAIL action {a.scenario}: " + "; ".join(problems))
         return 1

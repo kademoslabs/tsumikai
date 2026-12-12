@@ -106,6 +106,7 @@ jobs:
             --outcome "${{ steps.gate.outcome }}" \
             --execution "${{ steps.gate.outputs.execution }}" \
             --verdict "${{ steps.gate.outputs.verdict }}" \
+            --summary "${{ steps.gate.outputs.summary }}" \
             --advisory "${{ matrix.advisory }}"
       - name: Upload the report and machine-readable decision
         if: always()

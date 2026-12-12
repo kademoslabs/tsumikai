@@ -93,7 +93,9 @@ repository, keeping the evaluator source out of the application scan.
 
 Reports are appended to the GitHub job summary and uploaded as artefacts named
 `tsumikai-<scenario>-<advisory>`. Only `tsumikai-report.md` and `tsumikai-decision.json` are uploaded; no
-Terraform plans, credentials or raw evidence are published.
+Terraform plans, credentials or raw evidence are published. Because `GITHUB_STEP_SUMMARY` is isolated per
+step, the Action exposes a copy of the markdown it wrote through its `summary` output and the assertion
+reads that copy.
 
 ## Permissions, forks and merge queues
 
