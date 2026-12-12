@@ -54,13 +54,15 @@ Record the following with the team. The example describes the exports service in
 | Business invariant | `invariants[]` | An export belongs to one tenant throughout creation, processing and download. |
 | Coverage limits | `scope.ignore` | Paths the owners assert are out of scope, each with a reason in the review. |
 
-Actors and data flows are not fields in the model. tsumikai extracts routes, cloud resources and
-workflows from code, and does not derive queues, workers or trust boundaries. Capture a cross-component
-flow as an invariant.
+Components, directed data flows and trust boundaries can be declared in the model when you need to
+reason beyond what code extraction sees (queues, workers, object storage and external systems). tsumikai
+does not discover them automatically: every relationship in the graph is owner-declared. See
+[Cross-component architecture](architecture.md) for the schema, the graph rules and a complete example.
+Older models that only use `applies_to` remain valid and are assessed exactly as before.
 
 When changing a shared middleware component or repository function, identify every dependent route,
-worker and service. tsumikai does this for Python code it can follow by import; anywhere else, list the
-components in an invariant, or widen the review to the owning service.
+worker and service. tsumikai does this for Python code it can follow by import, and for declared flows
+in both directions through the component graph; anywhere else, widen the review to the owning service.
 
 ## Invariants
 
@@ -80,8 +82,12 @@ invariants:
 | Field | Meaning |
 |---|---|
 | `applies_to` | Route globs (starting with `/`, or `METHOD /path`) and file globs. This is the owners' statement of what the flow includes; keep it current. |
+| `flows` | Optional data-flow ids from the architecture graph. A change to either endpoint, or to the flow itself, re-opens the invariant even if no route or `applies_to` glob was edited. |
+| `components` | Optional component ids, for properties that do not follow one particular flow. |
 | `required_controls` | Each needs a passing test **bound to the invariant itself**. Tests on a single route do not count, because they do not show the property survives the hand-offs. A list means all of them; see [Combining controls](#combining-controls) for alternatives. |
 | `severity` | `low`, `medium`, `high` or `critical`. Defaults to `high`. |
+
+An invariant needs at least one of `applies_to`, `flows` or `components`. All three can be combined.
 
 Bind the end-to-end test like this:
 

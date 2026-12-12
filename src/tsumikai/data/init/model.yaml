@@ -46,9 +46,39 @@ assumptions: []
 #    confirmed_by: "@platform-team"
 #    review_by: 2027-06-30
 
+# Owner-declared architecture: components, directed data flows and trust boundaries. Paths are globs on
+# repository files; a change to a matching file names the component directly. Ids must be stable.
+components: []
+#  - id: exports-api
+#    type: service            # service | worker | queue | data_store | database | storage | external
+#    paths: ["src/api/*"]     # repository paths owned by this component
+#  - id: export-worker
+#    type: worker
+#    paths: ["src/workers/*"]
+#  - id: export-queue
+#    type: queue              # components without paths still take part in flows
+
+# Directed data flows. source and destination are component ids. `origin` is declared (default),
+# observed or inferred; an inferred flow is always provisional and never counts as confirmed evidence.
+flows: []
+#  - id: export-request
+#    source: exports-api
+#    destination: export-queue
+#    data: [tenant_identifier, export_identifier]
+#    origin: declared
+#    confidence: confirmed    # confirmed | provisional (inferred forces provisional)
+
+# Trust boundaries group components that share a trust level. A flow crosses a boundary when exactly
+# one endpoint is a member; a change to membership is reported for review.
+trust_boundaries: []
+#  - id: tenant-edge
+#    name: Tenant to platform
+#    components: [exports-api]
+
 # Business rules that span several components. Each required control needs a passing test bound to the
 # invariant itself (pytest: element="invariant:INV-ID"; other languages: `tsumikai: verifies CTL-X on
-# invariant:INV-ID`). A change to any route or file in applies_to re-opens an unverified invariant.
+# invariant:INV-ID`). A change to any route, file, flow or component it spans re-opens an unverified
+# invariant. `flows` and `components` are optional; old `applies_to` definitions keep working.
 invariants: []
 #  - id: INV-TENANT-001
 #    statement: "An export belongs to exactly one tenant through creation, processing and download."

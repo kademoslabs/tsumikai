@@ -212,12 +212,13 @@ commented.
 
 | File | Holds | Owner |
 |---|---|---|
-| `model.yaml` | Assets and sensitivity, tenancy, privileged and public routes, how your codebase implements each control, assumptions, business invariants (which can require several controls together or one of several alternatives), your own controls, out-of-scope paths. | Service owner |
+| `model.yaml` | Assets and sensitivity, tenancy, privileged and public routes, how your codebase implements each control, assumptions, business invariants (which can require several controls together or one of several alternatives), owner-declared components, directed data flows and trust boundaries, your own controls, out-of-scope paths. | Service owner |
 | `policy.yaml` | Thresholds, mandatory controls, allowed public ports, trusted scanner rules. | Security and platform |
 | `exceptions.yaml` | Time-boxed risk acceptances: threat ID, approver, owner, reason, expiry, environments. | Risk approver |
 | `baseline.yaml` | Existing debt with an owner and a due date. | Curator |
 
-Guide: [Service model and risk ownership](docs/model.md). Every setting:
+Guides: [Service model and risk ownership](docs/model.md) and
+[Cross-component architecture](docs/architecture.md). Every setting:
 [Reference](docs/reference.md#configuration).
 
 ## What it reads
@@ -262,6 +263,7 @@ to the Claude API**, so it runs only when you invoke it.
 | Understand an amber, red or error result | [Reading and clearing a decision](docs/decisions.md) |
 | Write the test that proves a control | [Control cookbook](docs/controls.md) |
 | Describe my service, own debt and exceptions | [Service model and risk ownership](docs/model.md) |
+| Model components, data flows and trust boundaries | [Cross-component architecture](docs/architecture.md) |
 | Wire a pipeline or a deployment gate | [CI and deployment runbook](docs/ci.md) |
 | Refine a story, describe a change, file a ticket | [Story, change and risk templates](docs/templates.md) |
 | Know exactly what counts as evidence | [Evidence rules](docs/evidence.md) |
@@ -282,8 +284,9 @@ The ones that matter most before you rely on a green:
   visible, not approved. [Details](docs/getting-started.md#which-files-a-local-assessment-reads).
 - **Outside Python, extractors read one file at a time.** A router mounted or protected in another file
   is not seen. The usual result is an amber asking for a test.
-- **There is no data-flow graph.** Queues, workers and trust boundaries are not derived from code. Record
-  cross-component rules as invariants.
+- **The data-flow graph is owner-declared.** Queues, workers and trust boundaries are not discovered from
+  code. Declare components, flows and boundaries in `model.yaml` and attach invariants to the flows.
+  [Details](docs/architecture.md).
 - **Evidence is tied to a revision, not to a producer.** tsumikai cannot verify which job produced a
   JUnit or SARIF file, or that a named reviewer approved. The pipeline establishes those.
 - **Not analysed:** Django, gRPC and GraphQL services, Rails, Rust, Kubernetes, CloudFormation,
