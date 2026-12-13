@@ -5,7 +5,7 @@ Here is what it caught, what it missed, and what it got wrong the first time.
 ## The short version
 
 - We replayed 12 known access-control flaws as code changes and asked tsumikai to judge each one.
-- On the first run it stopped 3 of the 12. We fixed what we found. Version 0.1.1 stops 10 of the 12.
+- On the first run it stopped 3 of the 12. We fixed what we found in version 0.1.1. The current version, 0.2.0, stops 10 of the 12.
 - It let through all 8 harmless changes we used as a control, in both runs.
 - Each decision took under half a second, with no code leaving the machine.
 - The two it still misses share one cause, described below.
@@ -42,13 +42,13 @@ checks, and which addresses are meant to be public or admin-only.
 
 ## Results
 
-| | First run | Version 0.1.1 |
+| | First run | Version 0.2.0 |
 |---|---:|---:|
 | Flawed changes stopped | 3 of 12 | 10 of 12 |
 | Harmless changes let through | 8 of 8 | 8 of 8 |
 | Time per decision | under 0.4 s | under 0.5 s |
 
-| Application | The change | 0.1.1 |
+| Application | The change | 0.2.0 |
 |---|---|---|
 | Juice Shop | Login check removed from the metrics page | Stopped |
 | Juice Shop | Login check removed from product reviews | Stopped |
