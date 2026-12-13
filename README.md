@@ -125,8 +125,8 @@ More: [Reading and clearing a decision](docs/decisions.md).
 Requires Python 3.10 or later. Change reviews need git.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-python -m pip install tsumikai
+python3 -m venv .venv && source .venv/bin/activate
+python3 -m pip install tsumikai
 tsumikai --version
 ```
 
@@ -160,7 +160,7 @@ tsumikai init                                  # scaffold .tsumikai/
 git add .tsumikai && tsumikai validate         # check what you wrote
 tsumikai doctor                                # is the repository ready, and what will not be analysed?
 
-python -m pytest --junitxml=junit.xml
+python3 -m pytest --junitxml=junit.xml
 tsumikai check --full --junit junit.xml --advisory    # see where you stand
 tsumikai baseline --junit junit.xml                   # record what stays open as owned, dated debt
 ```
@@ -171,7 +171,7 @@ Merge `.tsumikai/` to your default branch in its own reviewed change.
 
 ```bash
 git fetch origin main && git add -A
-python -m pytest --junitxml=junit.xml
+python3 -m pytest --junitxml=junit.xml
 tsumikai check --base origin/main --junit junit.xml
 ```
 
@@ -350,8 +350,8 @@ or a decision that was hard to act on. Start with [CONTRIBUTING.md](CONTRIBUTING
 single file each kind of change touches.
 
 ```bash
-python -m pip install -e ".[dev]"
-python -m pytest
+python3 -m pip install -e ".[dev]"
+python3 -m pytest
 ```
 
 - [Report a confusing decision](https://github.com/kademoslabs/tsumikai/issues/new?template=decision.yml)
