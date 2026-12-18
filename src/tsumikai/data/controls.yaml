@@ -121,6 +121,36 @@ controls:
           assert r.status_code in (403, 404)
           assert tenant_b_object.marker not in r.text
 
+  CTL-OBJECT-OWNERSHIP:
+    name: Check that the caller owns the record
+    cwe: CWE-639
+    stride: [Information disclosure]
+    mitigation: >-
+      Disable the affected route until ownership is verified. A login check alone does not help: the caller is already logged in.
+    residual: >-
+      Records shared between users, and other routes that reach the same record, need their own rule. Identifiers that are hard to guess reduce exposure and do not replace the check.
+    convention: object_ownership
+    enforce: >-
+      Take the owner from the verified identity (session or token), never from the URL, query or body.
+      Apply it in the lookup itself (WHERE owner_id = ...), or compare the record's owner with the caller
+      before returning or changing anything. Respond to a miss the way the repository already does (403/404).
+    acceptance:
+      - A user retrieves or changes their own record.
+      - A different logged-in user receives no record data (403/404) for the same identifier, and the record is unchanged.
+      - The test exercises the real route with two real identities, not a mocked check.
+    checklist:
+      if: you added or changed an endpoint, or code it calls, that reads or writes one user's record by identifier
+      then: scope the lookup to the caller and add a test in which another user is refused
+    test: |
+      @pytest.mark.tsumikai(control="CTL-OBJECT-OWNERSHIP", route="$route")
+      def test_${handler}_denies_another_user(client, user_a_token, user_b_token, user_b_record):
+          # the owner succeeds, so a blanket denial or a broken fixture cannot pass this test
+          own = client.$method_lower("$path", headers=auth(user_b_token))     # user B's record
+          assert own.status_code < 300
+          r = client.$method_lower("$path", headers=auth(user_a_token))       # same record, user A
+          assert r.status_code in (403, 404)
+          assert user_b_record.marker not in r.text
+
   CTL-INPUT-VALIDATION:
     name: Validate input against a schema at the boundary
     cwe: CWE-20

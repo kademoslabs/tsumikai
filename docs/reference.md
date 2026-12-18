@@ -95,9 +95,10 @@ rather than fall back to a default.
 | `service.default_sensitivity` | `public` \| `internal` \| `confidential` \| `restricted` | For routes not mapped to an asset. |
 | `assets[]` | list | `id`, `sensitivity`, `tenant_scoped`, `exposure` (`private` \| `public`, public needs `approved_by`), `routes` (globs), `resources` (Terraform addresses). |
 | `routes.privileged` | globs | Operations that need a permission check. `"/admin/*"` or `"DELETE /users/*"`. |
+| `routes.owned` | globs | Routes that serve records belonging to one user, such as `"/orders/*"`. Each needs `CTL-OBJECT-OWNERSHIP`. Leave it out and the rule does not exist for the service. |
 | `routes.expensive` | globs | Operations that need rate limiting. |
 | `routes.public[]` | list | `route`, `approved_by`, `reason`. Without `approved_by` the route must still authenticate. |
-| `conventions.<name>` | map | `markers` (names recognised as the control), `strict` (bool), `example` (snippet shown in remediation). Names: `authentication`, `authorization`, `tenant_isolation`, `audit_logging`, `rate_limiting`, `input_validation`. |
+| `conventions.<name>` | map | `markers` (names recognised as the control), `strict` (bool), `example` (snippet shown in remediation). Names: `authentication`, `authorization`, `tenant_isolation`, `object_ownership`, `audit_logging`, `rate_limiting`, `input_validation`. |
 | `assumptions[]` | list | `id`, `control`, `scope` (route globs), `statement`, `confirmed_by`, `review_by` (date). |
 | `components[]` | list | `id`, `type` (`service`, `worker`, `queue`, `data_store`, `database`, `storage`, `external`, `infrastructure`), `name`, `paths` (repository globs), `description`. See [Cross-component architecture](architecture.md). |
 | `flows[]` | list | `id`, `source` and `destination` (component ids), `data`, `origin` (`declared`, `observed`, `inferred`), `confidence` (`confirmed`, `provisional`), `description`. An inferred flow is always provisional. |
@@ -118,7 +119,7 @@ rather than fall back to a default.
 | `gate.coverage_gaps` | `review` | `review` \| `advisory`. Whether a changed file tsumikai cannot analyse is amber. |
 | `gate.inputs_from` | `base` | `base` \| `head-if-codeowners`. |
 | `gate.reopen_on_change` | `true` | An existing open threat re-enters the gate when its handler, or code it calls, changes. |
-| `mandatory_controls` | `CTL-TENANT-ISOLATION`, `CTL-AUTHZ`, `CTL-DATA-EXPOSURE` | Controls that need a passing bound test. |
+| `mandatory_controls` | `CTL-TENANT-ISOLATION`, `CTL-OBJECT-OWNERSHIP`, `CTL-AUTHZ`, `CTL-DATA-EXPOSURE` | Controls that need a passing bound test. |
 | `allowed_public_ports` | `[80, 443]` | Ports that may be open to the internet. |
 | `debt_due_days` | critical 7, high 30, medium 90, low 180 | Due dates written by `tsumikai baseline`. |
 | `evidence.require_revision` | `false` | `true` refuses JUnit files that do not name their revision. |
@@ -155,6 +156,7 @@ and `due`.
 | `TM-T-INPUT` | Tampering | `CTL-INPUT-VALIDATION` | The method is POST, PUT or PATCH. A typed request model counts as the control. Severity is capped at medium. |
 | `TM-R-AUDIT` | Repudiation | `CTL-AUDIT` | The route is privileged, or it changes confidential or restricted data. Capped at medium. |
 | `TM-I-TENANT` | Information disclosure | `CTL-TENANT-ISOLATION` | The service is multi-tenant and the route's asset is tenant-scoped, or, with no asset mapped, the route takes an object reference. |
+| `TM-I-OWNER` | Information disclosure | `CTL-OBJECT-OWNERSHIP` | The model lists the route under `routes.owned`. |
 | `TM-D-RATE` | Denial of service | `CTL-RATE-LIMIT` | The route is public, declared expensive, or an authentication endpoint on an internet-facing service. Capped at medium. |
 | `TM-E-AUTHZ` | Elevation of privilege | `CTL-AUTHZ` | The model declares the route privileged, or its path looks administrative (`admin`, `internal`, `manage`, …). |
 

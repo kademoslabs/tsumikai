@@ -20,6 +20,7 @@ assets: []
 
 routes:
   privileged: []                # e.g. ["/admin/*"]
+  owned: []                     # records that belong to one user, e.g. ["/orders/*"]: needs an ownership test
   expensive: []                 # e.g. ["POST /exports"]
   public: []                    # approved unauthenticated routes
 #    - route: "GET /health"
@@ -33,6 +34,7 @@ conventions:
   authentication:   {markers: [], strict: false}   # e.g. [get_current_user, login_required]
   authorization:    {markers: []}                  # e.g. [require_role, require_permission]
   tenant_isolation: {markers: []}                  # e.g. [tenant_scope]
+  object_ownership: {markers: []}                  # e.g. [require_owner]
   audit_logging:    {markers: []}                  # e.g. [audit_log]
   rate_limiting:    {markers: []}                  # e.g. [limiter.limit]
   input_validation: {markers: []}                  # e.g. [validate_body]

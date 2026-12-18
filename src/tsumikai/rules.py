@@ -277,6 +277,17 @@ def route_rules(ctx: Ctx, el: Element):
          "looks the object up without applying the caller's tenant.",
          f"One tenant reads or changes another tenant's {sens} data.", 3)
 
+    # Information disclosure (another user's record). Opt-in: only when the model lists owned routes.
+    if (cfg.model.get("routes") or {}).get("owned"):
+        owned = cfg.match_routes("owned", m, path)
+        rule("Information disclosure", "TM-I-OWNER", "CTL-OBJECT-OWNERSHIP", owned,
+             "declared in the model as serving records that belong to one user (routes.owned)" if owned
+             else "not listed under routes.owned in the model",
+             f"Access to another user's record via {route}",
+             f"A logged-in user calls {route} with an identifier that belongs to someone else and the handler "
+             "returns or changes the record without checking who owns it.",
+             f"Any user can read or change other users' {sens} data.", 3)
+
     # Denial of service
     hint = bool(segs & AUTH_HINT) and cfg.internet_facing
     expensive = cfg.match_routes("expensive", m, path)

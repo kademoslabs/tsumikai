@@ -5,6 +5,33 @@ Notable changes to tsumikai, newest first. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); while the version is below 1.0, a minor
 release may change a decision or an output format, and the entry will say so.
 
+## [0.3.0] - 2026-12-18
+
+Handlers in other files, and proof of ownership. This release can turn a change that passed under
+0.2.0 amber for Express-style JavaScript and TypeScript applications: an edit inside a handler in
+another file now counts as a change to its route, so an existing gap on that route is looked at again.
+
+### Added
+
+- JavaScript and TypeScript handlers are followed into the file that defines them, three calls deep,
+  through `import`, `require` and `new` instances. A control applied inside the handler is seen, a change
+  to the handler marks its route as changed, and `tsumikai impact` lists the route as affected
+  indirectly. See [Supported stacks and limits](docs/supported-stacks.md) for what is not followed.
+- `CTL-OBJECT-OWNERSHIP` and the rule `TM-I-OWNER`: a route listed under the new `routes.owned` key in
+  `model.yaml` needs a passing test showing that another user is refused. The rule applies to every
+  stack and does not exist for a model that has no `routes.owned`.
+- The `object_ownership` convention, for naming the ownership check in code.
+
+### Changed
+
+- `CTL-OBJECT-OWNERSHIP` is in the default `mandatory_controls`, so a marker in code is not enough: it
+  needs a bound test. A `policy.yaml` that sets its own list is unaffected.
+- A changed guard function in a JavaScript or TypeScript file is now reported as a shared control
+  change for the routes that use it, as it already was for Python.
+- Benchmark: all 12 flawed changes are stopped, up from 10. The
+  [write-up](benchmark/README.md) explains why that number is not a prediction, and what the new rule
+  costs.
+
 ## [0.2.0] - 2026-12-12
 
 Components, data flows and trust boundaries. A model can now describe how data moves between the parts
@@ -79,6 +106,7 @@ First release on PyPI.
 - Coverage gaps: a changed file that cannot be analysed is amber, not a silent pass.
 - A composite GitHub Action (`action.yml`) and ready-to-copy CircleCI and GitHub Actions configurations.
 
+[0.3.0]: https://github.com/kademoslabs/tsumikai/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kademoslabs/tsumikai/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/kademoslabs/tsumikai/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/kademoslabs/tsumikai/releases/tag/v0.1.0

@@ -5,10 +5,14 @@ Here is what it caught, what it missed, and what it got wrong the first time.
 ## The short version
 
 - We replayed 12 known access-control flaws as code changes and asked tsumikai to judge each one.
-- On the first run it stopped 3 of the 12. We fixed what we found in version 0.1.1. The current version, 0.2.0, stops 10 of the 12.
-- It let through all 8 harmless changes we used as a control, in both runs.
-- Each decision took under half a second, with no code leaving the machine.
-- The two it still misses share one cause, described below.
+- On the first run it stopped 3 of the 12. After the first round of fixes it stopped 10. Version 0.3.0
+  stops all 12.
+- It let through all 8 harmless changes we used as a control, in every run.
+- Each decision took under 0.7 seconds, with no code leaving the machine.
+- Twelve of twelve is not a prediction. We fixed the tool with these cases in front of us, so the number
+  shows the fixes work, not how it will do on flaws it has never seen. See "What this does not prove".
+- Catching the last two has a cost, described below: some harmless changes are now held until a test
+  exists.
 
 Everything here can be re-run with [one script](change_based.py).
 
@@ -38,41 +42,62 @@ Then we did the same with 8 harmless changes, such as editing documentation or a
 protected endpoint. The right answer is to let them through.
 
 tsumikai was given a few lines about each application: the names of its own login and permission
-checks, and which addresses are meant to be public or admin-only.
+checks, which addresses are meant to be public or admin-only, and which serve records that belong to one
+customer (baskets, orders, saved cards).
 
 ## Results
 
-| | First run | Version 0.2.0 |
-|---|---:|---:|
-| Flawed changes stopped | 3 of 12 | 10 of 12 |
-| Harmless changes let through | 8 of 8 | 8 of 8 |
-| Time per decision | under 0.4 s | under 0.5 s |
+| | First run | Version 0.2.0 | Version 0.3.0 |
+|---|---:|---:|---:|
+| Flawed changes stopped | 3 of 12 | 10 of 12 | 12 of 12 |
+| Harmless changes let through | 8 of 8 | 8 of 8 | 8 of 8 |
+| Time per decision | under 0.4 s | under 0.5 s | under 0.7 s |
 
-| Application | The change | 0.2.0 |
-|---|---|---|
-| Juice Shop | Login check removed from the metrics page | Stopped |
-| Juice Shop | Login check removed from product reviews | Stopped |
-| Juice Shop | Login check removed from feedback | Stopped |
-| Juice Shop | Guard removed from the server log listing | Stopped |
-| Juice Shop | Guard removed from the file listing | Stopped |
-| Juice Shop | Guard on product editing commented out | Stopped |
-| Juice Shop | Basket no longer checks who owns it | **Missed** |
-| NodeGoat | Admin check removed from the benefits pages | Stopped |
-| NodeGoat | Allocations page trusts the user ID in the address | **Missed** |
-| NodeGoat | Login check removed from memos | Stopped |
-| VAmPI | Token check removed from the debug endpoint | Stopped |
-| VAmPI | Token check removed from the profile endpoint | Stopped |
+| Application | The change | 0.2.0 | 0.3.0 |
+|---|---|---|---|
+| Juice Shop | Login check removed from the metrics page | Stopped | Stopped |
+| Juice Shop | Login check removed from product reviews | Stopped | Stopped |
+| Juice Shop | Login check removed from feedback | Stopped | Stopped |
+| Juice Shop | Guard removed from the server log listing | Stopped | Stopped |
+| Juice Shop | Guard removed from the file listing | Stopped | Stopped |
+| Juice Shop | Guard on product editing commented out | Stopped | Stopped |
+| Juice Shop | Basket no longer checks who owns it | **Missed** | Stopped |
+| NodeGoat | Admin check removed from the benefits pages | Stopped | Stopped |
+| NodeGoat | Allocations page trusts the user ID in the address | **Missed** | Stopped |
+| NodeGoat | Login check removed from memos | Stopped | Stopped |
+| VAmPI | Token check removed from the debug endpoint | Stopped | Stopped |
+| VAmPI | Token check removed from the profile endpoint | Stopped | Stopped |
 
 The script also contains a thirteenth case, a guard removed from a whole address prefix. We added it
 together with the fix for it, so it is a regression check and is not counted above.
 
-## What it missed
+## The two it used to miss
 
-Both misses are the same kind of flaw: the application checks that you are logged in, but not that the
-record you asked for is yours. In both, the missing check sits inside the function that handles the
-request, in a different file from the one where the endpoint is declared. For JavaScript applications
-tsumikai reads the declarations and the guards attached to them. It does not yet follow the request into
-another file. For Python applications it does.
+Both were the same kind of flaw: the application checks that you are logged in, but not that the record
+you asked for is yours. In both, the check sits inside the function that handles the request, in a
+different file from the one where the endpoint is declared. Up to 0.2.0, tsumikai read only the
+declaration for JavaScript applications, so it did not see the change at all.
+
+Version 0.3.0 changes two things:
+
+- **It follows the request into the other file.** A change inside the handling function now counts as a
+  change to the endpoint.
+- **It can ask for proof of ownership.** The team lists the addresses that serve one customer's records.
+  For those, tsumikai asks for a test showing that a second customer is refused.
+
+It does not try to recognise the ownership check in the code. It holds the change because the handling
+function changed and no test proves that customers are kept apart.
+
+## What that costs
+
+The same rule holds harmless changes. We added two cases to show it: an edit to the basket function and
+an edit to the allocations function, each leaving the ownership check in place. Both are held. They stay
+held until the team writes the ownership test once; after that, edits pass for as long as the test
+does. A change to comments or layout alone is not held.
+
+These two cases are reported on their own line by the script and are not counted among the 8 harmless
+changes, because holding them is the intended result. A team that does not list any such addresses is
+never asked for an ownership test.
 
 ## What it got wrong the first time
 
@@ -89,6 +114,8 @@ defects, each with a test. Finding them was the reason to run this.
 ## What this does not prove
 
 - Twelve cases is a small number, and we chose them and wrote them.
+- The fixes were written after seeing the misses. A fair test of 0.3.0 needs new cases written before
+  running it, on an application we have not used. We have not done that yet.
 - We have not run other tools on the same cases, so this is not a comparison.
 - Only access-control flaws were tested. The other flaws in these applications are outside what
   tsumikai does.

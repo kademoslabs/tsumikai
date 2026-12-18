@@ -26,7 +26,7 @@ DEFAULT_POLICY = {
     },
     "evidence": {"require_revision": False},   # True: JUnit files must name the revision they were produced from
     "external_findings": {"trusted": []},      # "tool/rule" globs whose findings may block without human triage
-    "mandatory_controls": ["CTL-TENANT-ISOLATION", "CTL-AUTHZ", "CTL-DATA-EXPOSURE"],
+    "mandatory_controls": ["CTL-TENANT-ISOLATION", "CTL-OBJECT-OWNERSHIP", "CTL-AUTHZ", "CTL-DATA-EXPOSURE"],
     "allowed_public_ports": [80, 443],
     "debt_due_days": {"critical": 7, "high": 30, "medium": 90, "low": 180},
 }

@@ -4,7 +4,8 @@ Covers: Express / Fastify / Koa-style routers and Next.js route files (JS/TS), N
 fiber, gorilla, net/http), Spring (Java/Kotlin), ASP.NET (controllers and minimal APIs), Laravel.
 
 These are lexical matches, not parses. They read the route registration, the middleware/annotations on
-it, and the names called in the handler body when the handler is in the same file.
+it, and the names called in the handler body. For JavaScript and TypeScript a named handler is followed
+into the file that defines it (js_module / js_follow); elsewhere the handler must be in the same file.
 """
 from __future__ import annotations
 
@@ -198,12 +199,15 @@ def _express(path: str, text: str) -> list:
         paren = text.index("(", m.start())
         end = _match(text, paren, "(", ")")
         args = _split_args(text[paren + 1:end])[1:]
-        depends, calls, handler = set(), set(), "anonymous"
+        depends, calls, handler, refs = set(), set(), "anonymous", []
         for k, a in enumerate(args):
             if re.match(INLINE_FN, a):
                 calls |= _calls(a)
             else:
                 depends |= _names(a) | _calls(a)
+                # every name in the argument, so a wrapped handler (`wrap(handler())`) is found too;
+                # resolved across files by the engine (js_follow)
+                refs += sorted(_names(a))
                 if k == len(args) - 1 and re.fullmatch(IDENT, a):
                     handler = a
                     calls |= _calls(_def_body(text, a))
@@ -220,6 +224,7 @@ def _express(path: str, text: str) -> list:
         method = "ANY" if m.group(2) == "all" else m.group(2)
         route = _route(method, p, handler, _line(text, m.start()), "express", set(), depends, calls,
                        text[m.start():end])
+        route["refs"] = refs
         if args and handler == "anonymous" and not any(re.match(INLINE_FN, a) for a in args):
             # `app.put('/x', guard())` names no handler of its own. Whether it only guards a route served
             # elsewhere is for the engine to judge against the model's control markers.
@@ -243,6 +248,151 @@ def _express_path_guards(text: str) -> list:
                 out.append({"path": _norm(args[0][1:-1]), "names": sorted(_names(a) | _calls(a)),
                             "line": _line(text, m.start())})
     return out
+
+
+# ---- following a handler into the file that defines it ----
+#
+# Lexical, like the rest of this module: imports are read by pattern, and a function is found by its
+# name in the file an import points to. It is enough to see that a handler's body changed and which
+# names it calls; it is not a call graph.
+
+_JS_EXT = (".ts", ".js", ".mjs", ".cjs")
+_NOT_A_METHOD = {"if", "for", "while", "switch", "catch", "function", "return", "constructor", "else", "do",
+                 "try", "with", "super"}
+_FN_HEAD = r"(?:async\s+)?(?:function\b[^(]*\([^)]*\)|\([^()]*\)(?:\s*:\s*[\w$<>\[\]., |]+)?\s*=>|[\w$]+\s*=>)"
+
+
+def _fn_body(text: str, i: int) -> str:
+    """The body of the function whose definition ends near i: a block, or an arrow's expression."""
+    arrow = re.compile(r"\s*(?:async\s+)?(?:\([^()]*\)(?:\s*:\s*[\w$<>\[\]., |]+)?|[\w$]+)\s*=>\s*").match(text, i)
+    if arrow and text[arrow.end():arrow.end() + 1] != "{":
+        j = arrow.end()
+        if text[j:j + 1] == "(":
+            return text[j:_match(text, j, "(", ")") + 1]
+        end = text.find("\n", j)
+        return text[j:end if end >= 0 else len(text)]
+    j = text.find("(", i) if not arrow else -1
+    k = text.find("{", i)
+    if 0 <= j < k:                      # skip the parameter list, which may hold `{ destructured }` names
+        k = text.find("{", _match(text, j, "(", ")"))
+    return text[k:_match(text, k, "{", "}") + 1] if 0 <= k < i + 800 else ""
+
+
+def js_module(text: str) -> dict:
+    """What another file needs to follow a handler here: imports, `new` instances, function bodies."""
+    imports, instances, funcs, default = {}, {}, {}, None
+
+    def named(spec, inner, sep):
+        for part in inner.split(","):
+            part = part.strip()
+            if not part or part.startswith("type "):       # a type has no body to follow
+                continue
+            orig, _, local = (x.strip() for x in part.partition(sep))
+            if re.fullmatch(r"[\w$]+", orig) and re.fullmatch(r"[\w$]*", local):
+                imports[local or orig] = (spec, orig)
+
+    for m in re.finditer(r"\bimport\s+(?:type\s+)?([^;'\"`]*?)\s+from\s+(['\"])([^'\"]+)\2", text):
+        clause, spec = m.group(1), m.group(3)
+        brace = re.search(r"\{([^}]*)\}", clause)
+        if brace:
+            named(spec, brace.group(1), " as ")
+            clause = clause[:brace.start()] + clause[brace.end():]
+        star = re.search(r"\*\s+as\s+([\w$]+)", clause)
+        if star:
+            imports[star.group(1)] = (spec, "*")
+            clause = clause[:star.start()] + clause[star.end():]
+        first = re.match(r"\s*([\w$]+)", clause)
+        if first:
+            imports[first.group(1)] = (spec, "default")
+    for m in re.finditer(r"\b(?:const|let|var|import)\s+([\w$]+)\s*=\s*require\(\s*(['\"])([^'\"]+)\2\s*\)(\.[\w$]+)?",
+                         text):
+        imports[m.group(1)] = (m.group(3), m.group(4)[1:] if m.group(4) else "*")
+    for m in re.finditer(r"\b(?:const|let|var)\s+\{([^}]*)\}\s*=\s*require\(\s*(['\"])([^'\"]+)\2\s*\)", text):
+        named(m.group(3), m.group(1), ":")
+    for m in re.finditer(r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:await\s+)?new\s+([\w$]+)\s*\(", text):
+        instances[m.group(1)] = m.group(2)
+
+    def add(name, start):
+        body = _fn_body(text, start)
+        if body and name not in funcs:
+            funcs[name] = {"digest": _sha(" ".join(body.split())), "calls": sorted(_calls(body))}
+
+    for m in re.finditer(r"\bfunction\s*\*?\s*([\w$]+)\s*(?=\()", text):
+        add(m.group(1), m.end())
+    for m in re.finditer(rf"(?:\b(?:const|let|var)\s+|\bthis\.|\bexports\.|\.prototype\.)([\w$]+)\s*(?::[^=\n]+)?=\s*(?={_FN_HEAD})",
+                         text):
+        add(m.group(1), m.end())
+    for m in re.finditer(rf"(?:^|[,{{\n])\s*([\w$]+)\s*:\s*(?={_FN_HEAD})", text):
+        add(m.group(1), m.end())
+    for m in re.finditer(r"^[ \t]*(?:(?:public|private|protected|static|async)\s+)*([\w$]+)\s*(?=\([^()]*\)\s*(?::[^{\n]+)?\{)",
+                         text, re.M):
+        if m.group(1) not in _NOT_A_METHOD:
+            add(m.group(1), m.end())
+    m = re.search(r"\bmodule\.exports\s*=\s*([\w$]+)\s*(?:;|$)|\bexport\s+default\s+(?:async\s+)?(?:function\s+|class\s+)?([\w$]+)\s*(?:;|$|\(|\{)",
+                  text, re.M)
+    if m and (m.group(1) or m.group(2)) not in ("function", "async", "class", None):
+        default = m.group(1) or m.group(2)
+    anon = re.search(rf"(?:\bmodule\.exports\s*=|\bexport\s+default)\s*(?={_FN_HEAD})", text)
+    if anon and not default:
+        add("default", anon.end())
+        default = "default" if "default" in funcs else None
+    return {"imports": imports, "instances": instances, "funcs": funcs, "default": default}
+
+
+def _js_file(files: dict, cur: str, spec: str) -> str | None:
+    if not spec.startswith("."):
+        return None                      # a package, not a file in this repository
+    stem = os.path.normpath(os.path.join(os.path.dirname(cur), spec)).replace(os.sep, "/")
+    stems = [stem] + ([os.path.splitext(stem)[0]] if stem.endswith(_JS_EXT) else [])
+    for s in stems:
+        for cand in [s] + [s + e for e in _JS_EXT] + [f"{s}/index{e}" for e in _JS_EXT]:
+            if cand in files:
+                return cand
+    return None
+
+
+def js_follow(files: dict, cur: str, ref: str, depth: int = 3) -> list:
+    """Functions reached from `ref` as written in file `cur`: [(file, name, function)], handler first.
+    `files` maps a path to its js_module(). Follows imports, `new` instances and calls, `depth` deep."""
+    out, seen, frontier = [], set(), [(cur, ref)]
+    for _ in range(depth):
+        nxt = []
+        for f, name in frontier:
+            hit = _js_resolve(files, f, name)
+            if not hit or hit in seen:
+                continue
+            seen.add(hit)
+            fn = files[hit[0]]["funcs"][hit[1]]
+            out.append((hit[0], hit[1], fn))
+            nxt += [(hit[0], c) for c in fn["calls"]]
+        frontier = nxt
+    return out
+
+
+def _js_resolve(files: dict, cur: str, ref: str):
+    mod = files.get(cur)
+    if not mod:
+        return None
+    parts = ref.split(".")
+    if parts[0] == "this":
+        parts = parts[1:]
+        if len(parts) != 1:
+            return None
+    root, target, name = parts[0], cur, parts[-1]
+    if len(parts) > 1 and root in mod["instances"]:
+        root = mod["instances"][root]               # `const h = new Handler()` then `h.method`
+        parts = [root, name]
+    if root in mod["imports"]:
+        spec, orig = mod["imports"][root]
+        target = _js_file(files, cur, spec)
+        if target is None:
+            return None
+        if len(parts) == 1:
+            there = files[target]
+            name = orig if orig not in ("default", "*") else (there["default"] or root)
+    elif len(parts) > 1 and root not in mod["funcs"]:
+        return None                                  # `res.json`, `Model.findOne`: not ours to follow
+    return (target, name) if name in files[target]["funcs"] else None
 
 
 SERVES = re.compile(r"(?:[\w$]+\.)*(?:static|(?:serve|send|download)(?:[A-Z_][\w$]*)?)\s*\(")
@@ -485,7 +635,8 @@ def extract(path: str, text: str) -> dict:
         routes += fn(path, text)
     js = ext in (".js", ".mjs", ".cjs", ".ts")
     return {"routes": routes, "unresolved": _express_unresolved(text) if js else [],
-            "path_guards": _express_path_guards(text) if js else []}
+            "path_guards": _express_path_guards(text) if js else [],
+            "js": js_module(text) if js else None}
 
 
 # ------------------------------------------------------------------ OpenAPI

@@ -20,6 +20,9 @@ assets: []
 
 routes:
   privileged: ["/rest/admin/*", "/api/Users*", "/rest/user/authentication-details*"]                # e.g. ["/admin/*"]
+  # Records that belong to one customer: baskets and their items, addresses, cards, orders, wallet.
+  owned: ["/rest/basket/*", "/api/BasketItems*", "/api/Addresss*", "/api/Cards*", "/rest/order-history*",
+          "/rest/wallet/*"]
   expensive: []                 # e.g. ["POST /exports"]
   public: []                    # approved unauthenticated routes
 #    - route: "GET /health"

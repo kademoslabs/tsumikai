@@ -16,6 +16,7 @@ invariant: see [Combining controls](model.md#combining-controls).
 | `CTL-AUTHN` | Authenticate every non-public caller | CWE-306 | Spoofing |
 | `CTL-AUTHZ` | Authorise privileged operations | CWE-862 | Elevation of privilege |
 | `CTL-TENANT-ISOLATION` | Enforce tenant scope on every object lookup | CWE-639 | Information disclosure |
+| `CTL-OBJECT-OWNERSHIP` | Check that the caller owns the record (only for routes the model lists under `routes.owned`) | CWE-639 | Information disclosure |
 | `CTL-INPUT-VALIDATION` | Validate input against a schema at the boundary | CWE-20 | Tampering |
 | `CTL-AUDIT` | Record security-relevant actions | CWE-778 | Repudiation |
 | `CTL-RATE-LIMIT` | Bound resource consumption per caller | CWE-770 | Denial of service |

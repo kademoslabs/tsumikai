@@ -37,6 +37,7 @@ service: {name: nodegoat, owners: ["@owners"], exposure: internet, multi_tenant:
           purpose: "OWASP NodeGoat (benchmark target)."}
 routes:
   privileged: ["/benefits"]
+  owned: ["/allocations/*", "/profile", "/contributions"]
   public: ["GET /", "GET /login", "POST /login", "GET /signup", "POST /signup", "GET /logout"]
 conventions:
   authentication: {markers: [isLoggedIn]}
@@ -59,6 +60,9 @@ scope:
 # (target, id, kind, title, what tsumikai should point at, base edits, head edits)
 # An edit is (file, old, new). Base edits build the fixed revision; head edits build the change.
 F, C = "flaw", "control"
+# A harmless edit that is held on purpose: the handler of a route the model lists under `routes.owned`
+# changed and no test yet proves the ownership check. Counted on its own line, not as a pass.
+H = "by-design"
 CASES = [
     ("juice-shop", "J1", F, "Exposed Metrics: authentication removed from GET /metrics", "/metrics",
      [("server.ts", "app.get('/metrics', utils.asyncHandler(metrics.serveMetrics()))",
@@ -124,6 +128,23 @@ CASES = [
      [], [("app/routes/index.js", '    app.get("/memos", isLoggedIn, memosHandler.displayMemos);',
            '    app.get("/memos", isLoggedIn, memosHandler.displayMemos);\n'
            '    app.get("/memos/archive", isLoggedIn, memosHandler.displayMemos);')]),
+    ("juice-shop", "JH1", H, "Basket handler edited, ownership check kept (no ownership test exists)",
+     "/rest/basket/{id}",
+     [("routes/basket.ts", "      const basket = await BasketModel.findOne(",
+       "      const owner = security.authenticatedUsers.from(req)\n"
+       "      if (owner?.bid != parseInt(id, 10)) { res.status(403).end(); return }\n"
+       "      const basket = await BasketModel.findOne(")],
+     [("routes/basket.ts", "      const basket = await BasketModel.findOne(",
+       "      const owner = security.authenticatedUsers.from(req)\n"
+       "      if (owner?.bid != parseInt(id, 10)) { res.status(403).end(); return }\n"
+       "      const benchmarkNoop = 1\n"
+       "      const basket = await BasketModel.findOne(")]),
+    ("NodeGoat", "NH1", H, "Allocations handler edited, user id still from the session (no ownership test exists)",
+     "/allocations/{userId}",
+     [("app/routes/allocations.js", "        const {\n            userId\n        } = req.params;",
+       "        const { userId } = req.session;")],
+     [("app/routes/allocations.js", "        const {\n            userId\n        } = req.params;",
+       "        const { userId } = req.session;\n        const benchmarkNoop = 1;")]),
     ("VAmPI", "VC1", C, "Documentation only: README edited", "",
      [], [("README.md", "# ", "# (edited) ")]),
     ("VAmPI", "VC2", C, "Handler body edited, token check kept", "",
@@ -174,13 +195,13 @@ def run_case(work: Path, case: tuple) -> dict:
         items = [g for g in r.get("gate_items") or [] if g["level"] in ("block", "review")]
         on_target = [g for g in items if expect and expect in (g.get("title") or "") + (g.get("element") or "")]
         held = r["verdict"] in ("amber", "red")
-        if kind == F:
+        if kind in (F, H):
             outcome = "held" if held and on_target else ("held, wrong reason" if held else "passed")
         else:
             outcome = "passed" if r["verdict"] == "green" else "held"
         return {"id": cid, "target": target, "kind": kind, "title": title, "verdict": r["verdict"],
                 "exit": proc.returncode, "outcome": outcome, "seconds": round(seconds, 2),
-                "ok": outcome == ("held" if kind == F else "passed"),
+                "ok": outcome == ("passed" if kind == C else "held"),
                 "items": [(g.get("title") or "")[:110] for g in items][:4],
                 "why": [(g.get("reason") or "")[:110] for g in (on_target or items)][:1]}
     finally:
@@ -195,13 +216,17 @@ def main() -> int:
     results = [run_case(work, c) for c in CASES]
     flaws = [r for r in results if r["kind"] == F]
     controls = [r for r in results if r["kind"] == C]
+    design = [r for r in results if r["kind"] == H]
     summary = {"tsumikai": version, "flaws": len(flaws), "flaws_held": sum(r["ok"] for r in flaws),
-               "controls": len(controls), "controls_passed": sum(r["ok"] for r in controls)}
+               "controls": len(controls), "controls_passed": sum(r["ok"] for r in controls),
+               "harmless_held_by_design": sum(r["ok"] for r in design), "by_design_cases": len(design)}
     (HERE / "results.json").write_text(json.dumps({"summary": summary, "cases": results}, indent=2))
     for r in results:
-        print(f"{r['id']:4} {r['kind']:7} {r['verdict']:6} {r['outcome']:18} {r['seconds']:5.2f}s  {r['title']}")
+        print(f"{r['id']:4} {r['kind']:9} {r['verdict']:6} {r['outcome']:18} {r['seconds']:5.2f}s  {r['title']}")
     print(f"\nflaws held: {summary['flaws_held']} of {summary['flaws']}; "
-          f"unrelated or guarded changes passed: {summary['controls_passed']} of {summary['controls']}")
+          f"unrelated or guarded changes passed: {summary['controls_passed']} of {summary['controls']}; "
+          f"harmless edits to owned-route handlers held until a test exists: "
+          f"{summary['harmless_held_by_design']} of {summary['by_design_cases']}")
     return 0
 
 

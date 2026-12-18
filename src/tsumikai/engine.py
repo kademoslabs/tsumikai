@@ -178,12 +178,37 @@ def _link_python(pyfiles: dict, notes: list) -> list:
     return out
 
 
+def _link_js(jsfiles: dict, routes: list) -> list:
+    """Follow each Express-style handler, and the guards registered with it, into the files that define
+    them (three calls deep), so a control applied inside a handler is seen and a change to a handler in
+    another file marks its route as changed."""
+    out = []
+    for path, r in routes:
+        if not r.get("refs") or path not in jsfiles:
+            out.append((path, r))
+            continue
+        calls, via, digests = set(r["calls"]), {}, []
+        for ref in r["refs"]:
+            for f, name, fn in extract_lex.js_follow(jsfiles, path, ref):
+                digests.append(f"{f}:{name}:{fn['digest']}")
+                for c in fn["calls"]:
+                    if c not in calls:
+                        calls.add(c)
+                        via[c] = name
+        if not digests:
+            out.append((path, r))
+            continue
+        digest = hashlib.sha256((r["digest"] + "".join(sorted(digests))).encode()).hexdigest()[:16]
+        out.append((path, {**r, "calls": sorted(calls), "via": via, "digest": digest, "own_digest": r["digest"]}))
+    return out
+
+
 def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, plan: tuple | None,
             cache: dict) -> Analysis:
     """Question 1 (extract the elements) and question 2 (apply the rules) for one snapshot."""
     a = Analysis()
     resources = extract_iac.plan_resources(*plan) if plan else []
-    pyfiles, routes, contract = {}, [], []
+    pyfiles, jsfiles, routes, contract = {}, {}, [], []
     for path, bid in sorted(tree.files().items()):
         if cfg.ignored(path):
             continue
@@ -216,6 +241,10 @@ def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, pla
                 a.defs.setdefault(name, []).append(digest)
         elif kind == "lex":
             routes += [(path, r) for r in data["routes"]]
+            if data.get("js"):
+                jsfiles[path] = data["js"]
+                for name, fn in data["js"]["funcs"].items():
+                    a.defs.setdefault(name, []).append(fn["digest"])
         elif kind == "openapi":
             contract += [(path, r) for r in data["routes"]]
         elif kind == "tf":
@@ -238,7 +267,7 @@ def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, pla
                       "digest": hashlib.sha256((r["digest"] + f["digest"]).encode()).hexdigest()[:16]}
             pyfiles[hits[0]] = {**pyfiles[hits[0]], "routes": pyfiles[hits[0]]["routes"] + [linked]}
     # code first: a route found only in an API contract is kept, but marked declared-only
-    code = _link_python(pyfiles, a.notes) + routes
+    code = _link_python(pyfiles, a.notes) + _link_js(jsfiles, routes)
     for path, r in code + contract:
         eid = f"route:{r['method']} {r['path']}"
         a.elements.setdefault(eid, Element(eid, "route", eid[6:], path, r["line"], r["digest"], r))

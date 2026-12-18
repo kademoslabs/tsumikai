@@ -49,6 +49,7 @@ Record the following with the team. The example describes the exports service in
 | Exposure and tenancy | `service.exposure`, `multi_tenant`, `default_sensitivity` | Internet-facing and multi-tenant. |
 | Asset and boundary | `assets[]`: `sensitivity`, `tenant_scoped`, `routes`, `resources` | Reports contain private customer data. Tenant membership and export permission determine access. |
 | Privileged and public routes | `routes.privileged`, `routes.expensive`, `routes.public[]` | `/admin/*` is privileged. `GET /health` is public, approved by AppSec with a reason. |
+| Records that belong to one user | `routes.owned` | `/orders/*` serves one customer's orders. Each listed route needs a test showing another user is refused; a change to its handler is held until that test passes. |
 | How controls look in this codebase | `conventions.<name>.markers` | Authentication is `get_current_user` or `require_role`. |
 | External control | `assumptions[]` | The gateway authenticates requests. Record the scope, who confirmed it and the next review date. |
 | Business invariant | `invariants[]` | An export belongs to one tenant throughout creation, processing and download. |

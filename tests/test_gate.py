@@ -531,7 +531,8 @@ def test_route_registrations_that_cannot_be_modelled_are_reported_not_skipped(pr
                               "for (const page of pages) { router.get(`/${page}`, (req, res) => res.render(page)) }\n")
     assert dynamic["routes"] == [] and dynamic["unresolved"] == ["Express route paths built at run time"]
     client = extract("client.js", "const users = await axios.get('/api/users', config)\nhttp.post('/x', body)\n")
-    assert client == {"routes": [], "unresolved": [], "path_guards": []}             # an HTTP client call is not a route
+    assert client["js"]["funcs"] == {} and {k: v for k, v in client.items() if k != "js"} == {
+        "routes": [], "unresolved": [], "path_guards": []}             # an HTTP client call is not a route
     base, head = pr
     (head / "web").mkdir()
     (head / "web/api.js").write_text("module.exports = (api) => {\n  api.get('/users', (req, res) => res.json([]))\n}\n")
@@ -1778,3 +1779,113 @@ def test_architecture_command_lists_the_declared_graph(pr):
     assert "Declared components" in text and "export-queue   queue" in text
     assert "export-processing   export-queue -> export-worker   crosses platform-data" in text
     assert "tenant-edge   admin-api, exports-api" in text
+
+
+# ---------------------------------------------------------------- JavaScript handler following, ownership
+
+JS_MODEL = ("service: {name: shop, exposure: internet}\n"
+            "routes: {owned: ['/baskets/*']}\n"
+            "conventions:\n  authentication: {markers: [isLoggedIn]}\n")
+JS_SERVER = ("import express from 'express'\n"
+             "import { isLoggedIn } from './lib/auth'\n"
+             "import { showBasket } from './routes/basket'\n"
+             "const OrdersHandler = require('./routes/orders')\n"
+             "const app = express()\n"
+             "const orders = new OrdersHandler(db)\n"
+             "app.get('/baskets/:id', isLoggedIn, wrap(showBasket()))\n"
+             "app.get('/orders', orders.list)\n")
+JS_BASKET = ("export function showBasket () {\n"
+             "  return async (req, res) => {\n"
+             "    if (sessionOf(req).basketId !== req.params.id) { res.status(403).end(); return }\n"
+             "    res.json(await Basket.findByPk(req.params.id))\n"
+             "  }\n}\n")
+JS_ORDERS = ("function OrdersHandler (db) {\n"
+             "  this.list = (req, res) => {\n    isLoggedIn(req)\n    res.json(db.all())\n  }\n}\n"
+             "module.exports = OrdersHandler\n")
+
+
+def js_shop(tmp_path):
+    base, head = tmp_path / "b", tmp_path / "h"
+    for d in (base, head):
+        for sub in (".tsumikai", "routes", "lib", "test"):
+            (d / sub).mkdir(parents=True)
+        (d / ".tsumikai/model.yaml").write_text(JS_MODEL)
+        (d / "server.ts").write_text(JS_SERVER)
+        (d / "routes/basket.ts").write_text(JS_BASKET)
+        (d / "routes/orders.js").write_text(JS_ORDERS)
+        (d / "lib/auth.ts").write_text("export const isLoggedIn = (req, res, next) => { next() }\n")
+    return base, head
+
+
+def test_js_module_reads_imports_instances_and_function_bodies():
+    from tsumikai.extract_lex import js_follow, js_module
+    m = js_module("import a, { b as c, type T } from './x'\nimport * as ns from './y'\n"
+                  "const { d, e: f } = require('./z')\nconst g = require('./w')\n"
+                  "const h = new Handler(db)\n"
+                  "export const one = async (req, res) => res.json(two(req))\n"
+                  "class K {\n  async list (req, res) {\n    three()\n  }\n}\n"
+                  "exports.four = function (req, res) { five() }\n")
+    assert m["imports"] == {"a": ("./x", "default"), "c": ("./x", "b"), "ns": ("./y", "*"),
+                            "d": ("./z", "d"), "f": ("./z", "e"), "g": ("./w", "*")}
+    assert m["instances"] == {"h": "Handler"}
+    assert m["funcs"]["one"]["calls"] == ["res.json", "two"] and m["funcs"]["list"]["calls"] == ["three"]
+    assert m["funcs"]["four"]["calls"] == ["five"]
+    files = {"app.js": js_module("const h = require('./handlers')\n"), "handlers/index.js": js_module(
+        "exports.show = (req, res) => { helper() }\nfunction helper () { deep() }\n")}
+    assert [(f, n) for f, n, _ in js_follow(files, "app.js", "h.show")] == [
+        ("handlers/index.js", "show"), ("handlers/index.js", "helper")]
+    assert js_follow(files, "app.js", "res.json") == [] and js_follow(files, "app.js", "lodash.map") == []
+
+
+def test_express_handler_in_another_file_is_followed_and_its_change_marks_the_route(tmp_path):
+    base, head = js_shop(tmp_path)
+    full = check(head, head, junit=None)                      # same tree: nothing changed
+    assert full["verdict"] == "green"
+    # the guard called inside a handler in another file is seen on the route
+    r = engine.run(DirTree(str(head)), None, engine.load_config(DirTree(str(head)), None, TODAY, None))
+    authn = next(t for t in r["threats"] if t["element_id"] == "route:GET /orders" and t["control_id"] == "CTL-AUTHN")
+    assert authn["status"] == "implemented"
+    assert any("reached through `list()`" in e["detail"] for e in authn["evidence"])
+    # a change inside the handler file is a change to the route, reported as indirect
+    (head / "routes/orders.js").write_text(JS_ORDERS.replace("db.all()", "db.all({ deleted: true })"))
+    r = check(base, head, junit=None)
+    assert r["impact"]["routes_affected_indirectly"] == [{"route": "GET /orders", "via": ["list"]}]
+    assert r["impact"]["routes_changed_directly"] == []
+    # a comment or re-indentation is not a change
+    (head / "routes/orders.js").write_text(JS_ORDERS.replace("    res.json(db.all())", "\n        res.json(db.all())  // all of them"))
+    assert check(base, head, junit=None)["impact"]["routes_affected_indirectly"] == []
+
+
+def test_owned_route_needs_an_ownership_test_when_its_handler_changes(tmp_path):
+    base, head = js_shop(tmp_path)
+    removed = JS_BASKET.replace("    if (sessionOf(req).basketId !== req.params.id) { res.status(403).end(); return }\n", "")
+    assert removed != JS_BASKET
+    (head / "routes/basket.ts").write_text(removed)            # the ownership check goes, the route stays
+    r = check(base, head, junit=None)
+    g = item(r, "Access to another user's record via GET /baskets/{id}")
+    assert r["verdict"] == "amber" and g["level"] == "review" and g["control"] == "CTL-OBJECT-OWNERSHIP"
+    assert "reopened" in g["title"] and "CTL-OBJECT-OWNERSHIP on GET /baskets/{id}" in g["clears"]
+    assert check(base, head, junit=None, reviewed_by="@appsec")["verdict"] == "amber"   # not a reviewer's call
+    # /orders is not listed as owned, so it carries no ownership threat
+    assert not [t for t in r["threats"] if t["control_id"] == "CTL-OBJECT-OWNERSHIP" and "/orders" in t["element_id"]]
+    # with a passing test bound to the control, the same handler edit passes
+    for d in (base, head):
+        (d / "test/basket.spec.ts").write_text(
+            "// tsumikai: verifies CTL-OBJECT-OWNERSHIP on GET /baskets/{id}\n"
+            "it('refuses another user', async () => { expect(res.status).toBe(403) })\n")
+    j = tmp_path / "js.xml"
+    j.write_text('<testsuite><testcase classname="basket" file="test/basket.spec.ts" name="refuses another user"/></testsuite>')
+    assert check(base, head, junit=j)["verdict"] == "green"
+
+
+def test_without_owned_routes_there_is_no_ownership_rule(pr):
+    base, head = pr
+    r = check(base, head)
+    assert not [t for t in r["threats"] if t["control_id"] == "CTL-OBJECT-OWNERSHIP"]
+    assert not [row for rows in r["stride"].values() for row in rows if row["rule"] == "TM-I-OWNER"]
+    for d in (base, head):
+        m = d / ".tsumikai/model.yaml"
+        m.write_text(m.read_text().replace('  privileged: ["/admin/*"]', '  privileged: ["/admin/*"]\n  owned: ["/exports/*"]'))
+    r = check(base, head)
+    owned = [t for t in r["threats"] if t["control_id"] == "CTL-OBJECT-OWNERSHIP"]
+    assert [t["element_id"] for t in owned] == ["route:GET /exports/{export_id}"] and r["verdict"] == "green"

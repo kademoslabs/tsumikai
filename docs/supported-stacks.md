@@ -10,7 +10,7 @@ gap, never passed silently.
 | Stack | Method | What is read |
 |---|---|---|
 | **Python**: FastAPI, Flask | Syntax tree | Routes, decorators, dependencies. Router prefixes and dependencies applied in other files (`include_router`, `register_blueprint`), including a router mounted more than once. Each handler is followed three calls deep into the repository's own functions, so a control applied by a helper is seen, and a change to a helper marks every route that reaches it as changed. |
-| **JavaScript / TypeScript**: Express, Fastify, Koa-style routers, Next.js route files, NestJS | Patterns | Routes, middleware in registration order, router mounts and guards, mounts that serve content (`app.use('/files', express.static(…))`), calls in the handler body. Same file only. |
+| **JavaScript / TypeScript**: Express, Fastify, Koa-style routers, Next.js route files, NestJS | Patterns | Routes, middleware in registration order, router mounts and guards, mounts that serve content (`app.use('/files', express.static(…))`), calls in the handler body. A named Express-style handler or guard is followed into the file that defines it, three calls deep, through `import`, `require` and `new` instances. Router mounts are same file only. |
 | **Go**: gin, echo, chi, fiber, gorilla, `net/http` | Patterns | Routes, groups, `Use` middleware in order, handler body. Same file only. |
 | **Java / Kotlin**: Spring MVC | Patterns | Mapping annotations, class-level prefix and annotations, parameter annotations, handler body. |
 | **C#**: ASP.NET controllers and minimal APIs | Patterns | Attributes, class-level route and attributes, chained `Require…` calls. |
@@ -106,7 +106,8 @@ Two details of how a contract is read:
   does not prove the query underneath is scoped correctly. That is why mandatory controls require a
   passing bound test.
 - **Pattern-based extractors read one file at a time.** For the non-Python stacks, a router mounted or
-  protected in another file, a handler defined in another file, chi's nested `Route(func…)` blocks and
+  protected in another file, a handler defined in another file (except JavaScript and TypeScript, below),
+  chi's nested `Route(func…)` blocks and
   Laravel middleware set in a controller constructor are not seen. The usual effect is a missing-evidence
   amber, cleared by a bound test or an assumption. Routes registered dynamically can be missed entirely,
   and so can a chi route registered through a chained `With(…).Get(…)`.
@@ -137,6 +138,11 @@ Two details of how a contract is read:
   Write model routes and test bindings without the prefix. The
   [laravel-api fixture](../examples/laravel-api/README.md) records this, along with what is and is not
   seen of route, group and controller middleware.
+- **JavaScript and TypeScript handler following** is by name, not by parsing. An imported function is
+  looked up by its name in the file the import points to, so two functions with the same name in one
+  file are not told apart. Only relative imports are followed: packages, path aliases from
+  `tsconfig.json`, re-exports through an index file and handlers stored under another name
+  (`const h = handlers.show`) are not. A change to comments or indentation is not a change.
 - **Python call following** resolves the repository's own functions by import. It does not follow method
   calls on objects.
 - **No data-flow graph.** tsumikai models routes, cloud resources, workflows and declared invariants. It
