@@ -7,7 +7,7 @@ Set FontSize 15
 Set Width 1400
 Set Height 820
 Set Padding 24
-Set TypingSpeed 35ms
+Set TypingSpeed 70ms
 Set Theme { "name": "tsumikai", "black": "#0D192B", "red": "#FF552F", "green": "#3FB950", "yellow": "#E3B341", "blue": "#79C0FF", "magenta": "#D2A8FF", "cyan": "#56D4DD", "white": "#FFFAF1", "brightBlack": "#6E7681", "brightRed": "#FF552F", "brightGreen": "#3FB950", "brightYellow": "#E3B341", "brightBlue": "#79C0FF", "brightMagenta": "#D2A8FF", "brightCyan": "#56D4DD", "brightWhite": "#FFFFFF", "background": "#0D192B", "foreground": "#FFFAF1", "cursor": "#FF552F", "selection": "#27364D" }
 
 Hide
@@ -17,26 +17,26 @@ Show
 
 Type "# An API that has never been threat-modelled. Install tsumikai:"
 Enter
-Sleep 1s
+Sleep 2s
 Type "pip install --quiet tsumikai && tsumikai --version"
 Enter
-Sleep 6s
+Sleep 9s
 Type "clear"
 Enter
 Type "# What can it read here?"
 Enter
-Sleep 1s
+Sleep 2s
 Type "tsumikai doctor"
 Enter
-Sleep 7s
+Sleep 10s
 Type "clear"
 Enter
 Type "# Create the model and policy files, then run the first full review"
 Enter
-Sleep 1s
+Sleep 2s
 Type "tsumikai init && git add .tsumikai"
 Enter
-Sleep 4s
+Sleep 6s
 Type "tsumikai check --full"
 Enter
-Sleep 10s
+Sleep 15s
