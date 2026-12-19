@@ -308,6 +308,7 @@ to the Claude API**, so it runs only when you invoke it.
 | Describe my service, own debt and exceptions | [Service model and risk ownership](docs/model.md) |
 | Model components, data flows and trust boundaries | [Cross-component architecture](docs/architecture.md) |
 | Wire a pipeline or a deployment gate | [CI and deployment runbook](docs/ci.md) |
+| Let an AI coding agent run the check on its own change | [Using tsumikai with coding agents](docs/agents.md) |
 | Refine a story, describe a change, file a ticket | [Story, change and risk templates](docs/templates.md) |
 | Know exactly what counts as evidence | [Evidence rules](docs/evidence.md) |
 | Bind a Go test in a module root package | [Go root-package example](docs/go-root-package.md) |
