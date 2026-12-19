@@ -12,6 +12,7 @@ Start with the guide that matches what you are doing. Each page stands on its ow
 | Describe my service, own debt and exceptions | [Service model and risk ownership](model.md) | 15 min |
 | Model components, data flows and trust boundaries | [Cross-component architecture](architecture.md) | 10 min |
 | Wire a pipeline or a deployment gate | [CI and deployment runbook](ci.md) | 15 min |
+| Let an AI coding agent run the check on its own change | [Using tsumikai with coding agents](agents.md) | 5 min |
 | Refine a story, describe a change, file a ticket | [Story, change and risk templates](templates.md) | 5 min |
 
 ## Reference
