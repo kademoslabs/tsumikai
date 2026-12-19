@@ -10,7 +10,10 @@ Here is what it caught, what it missed, and what it got wrong the first time.
 - It let through all 8 harmless changes we used as a control, in every run.
 - Each decision took under 0.7 seconds, with no code leaving the machine.
 - Twelve of twelve is not a prediction. We fixed the tool with these cases in front of us, so the number
-  shows the fixes work, not how it will do on flaws it has never seen. See "What this does not prove".
+  shows the fixes work, not how it will do on flaws it has never seen.
+- So we ran a second test on three applications it had never seen, with the cases written first. There
+  it stopped 9 of 16, and missed all 7 in one application without saying it could not read it. That
+  result is below, unchanged.
 - Catching the last two has a cost, described below: some harmless changes are now held until a test
   exists.
 
@@ -99,6 +102,47 @@ These two cases are reported on their own line by the script and are not counted
 changes, because holding them is the intended result. A team that does not list any such addresses is
 never asked for an ownership test.
 
+## The held-out test
+
+The table above shows the fixes work. It does not show how tsumikai does on code it was not fixed
+against. For that we took three more deliberately insecure applications that were never used while
+building it: [DVNA](https://github.com/appsecco/dvna),
+[dvws-node](https://github.com/snoopysecurity/dvws-node) and
+[vulpy](https://github.com/fportantier/vulpy).
+
+We read their source, wrote 16 flawed changes, 9 harmless ones and a description of each application,
+and only then ran tsumikai 0.3.0, once. Nothing was adjusted afterwards. The cases are in
+[`held_out.py`](held_out.py) and the output in [`held-out-results.json`](held-out-results.json).
+
+| Application | Flawed changes stopped | Harmless changes let through |
+|---|---:|---:|
+| DVNA | 5 of 5 | 3 of 3 |
+| vulpy | 4 of 4 | 2 of 3 |
+| dvws-node | 0 of 7 | 3 of 3 |
+| **Total** | **9 of 16** | **8 of 9** |
+
+What the numbers hide:
+
+- **dvws-node: every flaw missed, silently.** This application declares its endpoints in a style
+  tsumikai does not read (`router.route('/notes').get(…)`). It saw 16 of the application's endpoints,
+  missed the rest, and did not report the files as unread. That breaks the rule we care most about: say
+  what you could not read. It is the same kind of failure as the first run on NodeGoat, in a form we
+  had not met.
+- **DVNA: all five stopped, two of them inside a handler in another file.** Those two are the kind
+  version 0.3.0 was built for, here on code it had not seen.
+- **vulpy: stopped, but three of the four for a weak reason.** vulpy checks the login with a line of
+  code inside each function, not a named check tsumikai can recognise. It held those changes because
+  the function changed and nothing proved it was protected. It would hold a harmless edit to the same
+  functions just the same.
+- **The one false alarm has that cause.** A text change in a public page was held, because our
+  description listed the page as public without recording who approved it, so tsumikai still expected
+  a login check there.
+- Two more harmless edits, to functions serving one user's records, were held on purpose, as described
+  under "What that costs".
+
+We have not fixed any of this yet. When we do, these cases stop being a fair test and become
+regression checks, like the first twelve.
+
 ## What it got wrong the first time
 
 The first run was worse than "3 of 12" suggests. A broader review of Juice Shop and NodeGoat showed two
@@ -114,8 +158,8 @@ defects, each with a test. Finding them was the reason to run this.
 ## What this does not prove
 
 - Twelve cases is a small number, and we chose them and wrote them.
-- The fixes were written after seeing the misses. A fair test of 0.3.0 needs new cases written before
-  running it, on an application we have not used. We have not done that yet.
+- The held-out test is 16 cases on three applications, still written by us. It is fairer than the first
+  twelve, and still small.
 - We have not run other tools on the same cases, so this is not a comparison.
 - Only access-control flaws were tested. The other flaws in these applications are outside what
   tsumikai does.
@@ -126,7 +170,8 @@ defects, each with a test. Finding them was the reason to run this.
 - **Rules decide, not a language model.** The same change gets the same answer every time, and the
   answer comes with its reasons. An optional AI step can suggest extra scenarios for a person
   to review; it cannot declare a failure, and it only runs if you call it.
-- **It says what it could not read.** A file it cannot analyse is reported as a gap, not passed.
+- **It says what it could not read.** A file it cannot analyse is reported as a gap, not passed. The
+  held-out test found a case where it does not yet do this; see above.
 - **It asks for proof.** A protection counts as verified only when a test tied to it passes on the exact
   version being reviewed.
 - **It is open source** (GPL-3.0), so every claim above can be checked.
@@ -140,7 +185,8 @@ python tsumikai/benchmark/change_based.py
 ```
 
 The script downloads the three applications at fixed versions, builds each pair of copies and prints one
-line per case. It needs git and network access. Nothing from the three applications is executed;
+line per case. `python tsumikai/benchmark/held_out.py` runs the held-out test the same way. Both need git
+and network access. Nothing from the three applications is executed;
 tsumikai only reads their files. Results from our run are in [`results.json`](results.json).
 
 ## Help us test it

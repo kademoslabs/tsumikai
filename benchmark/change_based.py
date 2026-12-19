@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+RESULTS = HERE / "results.json"
 TARGETS = {
     "juice-shop": ("https://github.com/juice-shop/juice-shop.git", "9fdb1f8f09d13bf12b18219ace3d8f7c3d77222f"),
     "NodeGoat": ("https://github.com/OWASP/NodeGoat.git", "c5cb68a7084e4ae7dcc60e6a98768720a81841e8"),
@@ -220,7 +221,7 @@ def main() -> int:
     summary = {"tsumikai": version, "flaws": len(flaws), "flaws_held": sum(r["ok"] for r in flaws),
                "controls": len(controls), "controls_passed": sum(r["ok"] for r in controls),
                "harmless_held_by_design": sum(r["ok"] for r in design), "by_design_cases": len(design)}
-    (HERE / "results.json").write_text(json.dumps({"summary": summary, "cases": results}, indent=2))
+    RESULTS.write_text(json.dumps({"summary": summary, "cases": results}, indent=2))
     for r in results:
         print(f"{r['id']:4} {r['kind']:9} {r['verdict']:6} {r['outcome']:18} {r['seconds']:5.2f}s  {r['title']}")
     print(f"\nflaws held: {summary['flaws_held']} of {summary['flaws']}; "

@@ -138,6 +138,10 @@ Two details of how a contract is read:
   Write model routes and test bindings without the prefix. The
   [laravel-api fixture](../examples/laravel-api/README.md) records this, along with what is and is not
   seen of route, group and controller middleware.
+- **Chained Express routes are not read, and not reported.** `router.route('/notes').get(guard, handler)`
+  registers a route tsumikai does not extract, and the file is not listed as a coverage gap. A change to
+  such a route passes unseen. Found by the [held-out benchmark](../benchmark/README.md#the-held-out-test);
+  not yet fixed.
 - **JavaScript and TypeScript handler following** is by name, not by parsing. An imported function is
   looked up by its name in the file the import points to, so two functions with the same name in one
   file are not told apart. Only relative imports are followed: packages, path aliases from
