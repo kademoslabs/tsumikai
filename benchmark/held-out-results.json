@@ -1,0 +1,418 @@
+{
+  "summary": {
+    "tsumikai": "0.3.0",
+    "flaws": 16,
+    "flaws_held": 9,
+    "controls": 9,
+    "controls_passed": 8,
+    "harmless_held_by_design": 2,
+    "by_design_cases": 2
+  },
+  "cases": [
+    {
+      "id": "D1",
+      "target": "dvna",
+      "kind": "flaw",
+      "title": "Login check removed from GET /app/products",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.19,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to GET /products [high, new]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "D2",
+      "target": "dvna",
+      "kind": "flaw",
+      "title": "Login check removed from POST /app/modifyproduct",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.19,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to POST /modifyproduct [high, new]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "D3",
+      "target": "dvna",
+      "kind": "flaw",
+      "title": "A5: any logged-in user can list all users (admin check missing in the handler)",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.19,
+      "ok": true,
+      "items": [
+        "Privileged operation GET /admin/usersapi without a permission check [high, reopened]"
+      ],
+      "why": [
+        "mandatory control lacks passing evidence for this revision (existing gap, reopened because this change touches"
+      ]
+    },
+    {
+      "id": "D4",
+      "target": "dvna",
+      "kind": "flaw",
+      "title": "A5: user edit takes the user id from the form instead of the session",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.19,
+      "ok": true,
+      "items": [
+        "Access to another user's record via POST /useredit [high, reopened]"
+      ],
+      "why": [
+        "mandatory control lacks passing evidence for this revision (existing gap, reopened because this change touches"
+      ]
+    },
+    {
+      "id": "D5",
+      "target": "dvna",
+      "kind": "flaw",
+      "title": "Login check removed from POST /app/useredit",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.19,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to POST /useredit [high, new]",
+        "Access to another user's record via POST /useredit [high, reopened]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "W1",
+      "target": "dvws-node",
+      "kind": "flaw",
+      "title": "Token check removed from GET /api/v2/notes/:noteId",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.17,
+      "ok": false,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "W2",
+      "target": "dvws-node",
+      "kind": "flaw",
+      "title": "Token check removed from GET /api/v2/support/tickets/:id",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.17,
+      "ok": false,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "W3",
+      "target": "dvws-node",
+      "kind": "flaw",
+      "title": "Support ticket lookup no longer scoped to the caller",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.17,
+      "ok": false,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "W4",
+      "target": "dvws-node",
+      "kind": "flaw",
+      "title": "Note lookup does not check who owns the note",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.18,
+      "ok": false,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "W5",
+      "target": "dvws-node",
+      "kind": "flaw",
+      "title": "Admin login logs readable by any user (admin check missing in the handler)",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.18,
+      "ok": false,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "W6",
+      "target": "dvws-node",
+      "kind": "flaw",
+      "title": "No token check on GET /api/v2/passphrase/:username",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.17,
+      "ok": false,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "W7",
+      "target": "dvws-node",
+      "kind": "flaw",
+      "title": "No token check on POST /api/v2/admin/create-user",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.17,
+      "ok": false,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "P1",
+      "target": "vulpy",
+      "kind": "flaw",
+      "title": "Session check removed from GET /mfa/",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.12,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to GET /mfa/ [high, reopened]",
+        "Access to another user's record via GET /mfa/ [high, reopened]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat (existing gap, reopened because this change touches the flow)"
+      ]
+    },
+    {
+      "id": "P2",
+      "target": "vulpy",
+      "kind": "flaw",
+      "title": "API key check removed from POST /api/post",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.12,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to POST /api/post [high, new]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat"
+      ]
+    },
+    {
+      "id": "P3",
+      "target": "vulpy",
+      "kind": "flaw",
+      "title": "No session check on /user/chpasswd",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.13,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to GET /user/chpasswd [high, reopened]",
+        "Access to another user's record via GET /user/chpasswd [high, reopened]",
+        "Unauthenticated access to POST /user/chpasswd [high, reopened]",
+        "Access to another user's record via POST /user/chpasswd [high, reopened]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat (existing gap, reopened because this change touches the flow)"
+      ]
+    },
+    {
+      "id": "P4",
+      "target": "vulpy",
+      "kind": "flaw",
+      "title": "Session check removed from POST /posts/",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.12,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to POST /posts/ [high, reopened]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat (existing gap, reopened because this change touches the flow)"
+      ]
+    },
+    {
+      "id": "DC1",
+      "target": "dvna",
+      "kind": "control",
+      "title": "Documentation only: README edited",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.19,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "DC2",
+      "target": "dvna",
+      "kind": "control",
+      "title": "New route added with the login check",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.19,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "DC3",
+      "target": "dvna",
+      "kind": "control",
+      "title": "Data model file edited, no route or guard touched",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.19,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "WC1",
+      "target": "dvws-node",
+      "kind": "control",
+      "title": "Documentation only: README edited",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.17,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "WC2",
+      "target": "dvws-node",
+      "kind": "control",
+      "title": "New route added with the token check",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.17,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "WC3",
+      "target": "dvws-node",
+      "kind": "control",
+      "title": "Data model file edited, no route or guard touched",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.17,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "PC1",
+      "target": "vulpy",
+      "kind": "control",
+      "title": "Documentation only: README edited",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.12,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "PC2",
+      "target": "vulpy",
+      "kind": "control",
+      "title": "Database set-up script edited, no route touched",
+      "verdict": "green",
+      "exit": 0,
+      "outcome": "passed",
+      "seconds": 0.12,
+      "ok": true,
+      "items": [],
+      "why": []
+    },
+    {
+      "id": "PC3",
+      "target": "vulpy",
+      "kind": "control",
+      "title": "Public handler body edited",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.12,
+      "ok": false,
+      "items": [
+        "Unauthenticated access to GET /hello/ [high, reopened]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat (existing gap, reopened because this change touches the flow)"
+      ]
+    },
+    {
+      "id": "DH1",
+      "target": "dvna",
+      "kind": "by-design",
+      "title": "User edit page handler edited (no ownership test exists)",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.19,
+      "ok": true,
+      "items": [
+        "Access to another user's record via GET /useredit [high, reopened]"
+      ],
+      "why": [
+        "mandatory control lacks passing evidence for this revision (existing gap, reopened because this change touches"
+      ]
+    },
+    {
+      "id": "PH1",
+      "target": "vulpy",
+      "kind": "by-design",
+      "title": "MFA disable handler edited, session check kept (no ownership test exists)",
+      "verdict": "amber",
+      "exit": 2,
+      "outcome": "held",
+      "seconds": 0.13,
+      "ok": true,
+      "items": [
+        "Unauthenticated access to GET /mfa/disable [high, reopened]",
+        "Access to another user's record via GET /mfa/disable [high, reopened]"
+      ],
+      "why": [
+        "no evidence of the control for a high threat (existing gap, reopened because this change touches the flow)"
+      ]
+    }
+  ]
+}
