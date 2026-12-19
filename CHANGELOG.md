@@ -5,6 +5,20 @@ Notable changes to tsumikai, newest first. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); while the version is below 1.0, a minor
 release may change a decision or an output format, and the entry will say so.
 
+## [0.3.1] - 2026-12-19
+
+This fix can turn a change that passed under 0.3.0 amber, for Express applications that declare
+routes with `router.route(…)`.
+
+### Fixed
+
+- Routes declared as a chain, `router.route('/notes').get(guard, list).post(guard, create)`, were not
+  read, and the file was not reported as unread, so a change to them passed unseen. Each verb in the
+  chain is now a route with its own guards. Found by the
+  [held-out benchmark](benchmark/README.md#the-held-out-test).
+- A route object kept in a variable with its verbs added elsewhere, or a `route()` path built at run
+  time, is reported as a coverage gap instead of being skipped silently.
+
 ## [0.3.0] - 2026-12-18
 
 Handlers in other files, and proof of ownership. This release can turn a change that passed under
@@ -106,6 +120,7 @@ First release on PyPI.
 - Coverage gaps: a changed file that cannot be analysed is amber, not a silent pass.
 - A composite GitHub Action (`action.yml`) and ready-to-copy CircleCI and GitHub Actions configurations.
 
+[0.3.1]: https://github.com/kademoslabs/tsumikai/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/kademoslabs/tsumikai/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kademoslabs/tsumikai/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/kademoslabs/tsumikai/compare/v0.1.0...v0.1.1

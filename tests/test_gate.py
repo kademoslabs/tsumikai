@@ -1889,3 +1889,49 @@ def test_without_owned_routes_there_is_no_ownership_rule(pr):
     r = check(base, head)
     owned = [t for t in r["threats"] if t["control_id"] == "CTL-OBJECT-OWNERSHIP"]
     assert [t["element_id"] for t in owned] == ["route:GET /exports/{export_id}"] and r["verdict"] == "green"
+
+
+def test_chained_express_routes_are_read_one_route_per_verb():
+    from tsumikai.extract_lex import extract
+    src = ("const validateToken = require('../middleware/auth').validateToken\n"
+           "module.exports = (router) => {\n"
+           "  router.route('/v2/notes')\n"
+           "    .get(validateToken, controller.list, guard.check(['user:read']))\n"
+           "    .post(validateToken, controller.create);\n"
+           "  router.route('/v2/notes/:id').get(controller.read)\n"
+           "  // router.route('/v2/old').get(controller.old)\n"
+           "  router.route('/v2/greet').get((req, res) => { res.send(render()) })\n"
+           "}\n")
+    r = routes_of("routes/notes.js", src)
+    assert set(r) == {"GET /v2/notes", "POST /v2/notes", "GET /v2/notes/{id}", "GET /v2/greet"}
+    assert {"validateToken", "guard.check"} <= set(r["GET /v2/notes"]["depends"])
+    assert "validateToken" in r["POST /v2/notes"]["depends"] and r["POST /v2/notes"]["handler"] == "controller.create"
+    assert "validateToken" not in r["GET /v2/notes/{id}"]["depends"]
+    assert r["GET /v2/notes"]["line"] == 4 and r["POST /v2/notes"]["line"] == 5
+    assert r["GET /v2/greet"]["calls"] == ["render", "res.send"]
+    assert extract("routes/notes.js", src)["unresolved"] == []
+
+
+def test_route_objects_that_cannot_be_followed_are_reported_not_skipped():
+    from tsumikai.extract_lex import extract
+    stored = extract("r.js", "const router = require('express').Router()\n"
+                             "const notes = router.route('/notes')\nnotes.get(list)\n")
+    assert stored["routes"] == [] and stored["unresolved"] == ["Express routes added to a stored `route()` object"]
+    dynamic = extract("r.js", "const router = require('express').Router()\n"
+                              "router.route(`/${name}`).get(list)\nrouter.route(prefix + '/x').get(list)\n")
+    assert dynamic["routes"] == [] and dynamic["unresolved"] == ["Express route paths built at run time"]
+
+
+def test_removing_a_guard_from_a_chained_route_is_held(tmp_path):
+    base, head = tmp_path / "b", tmp_path / "h"
+    src = ("const router = require('express').Router()\n"
+           "router.route('/v2/notes/:id')\n  .get(validateToken, controller.read)\n  .delete(validateToken, controller.remove)\n")
+    for d in (base, head):
+        (d / ".tsumikai").mkdir(parents=True)
+        (d / ".tsumikai/model.yaml").write_text(
+            "service: {name: notes, exposure: internet}\nconventions:\n  authentication: {markers: [validateToken]}\n")
+        (d / "routes.js").write_text(src)
+    (head / "routes.js").write_text(src.replace(".get(validateToken, controller.read)", ".get(controller.read)"))
+    r = check(base, head, junit=None)
+    assert r["verdict"] == "amber" and item(r, "Unauthenticated access to GET /v2/notes/{id}")
+    assert not [g for g in r["gate_items"] if "DELETE" in g["title"]]

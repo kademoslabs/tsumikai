@@ -192,13 +192,20 @@ def _express(path: str, text: str) -> list:
                 depends |= names
         out.append(_route("ANY", p, "anonymous", _line(text, start), "express", set(), depends, _calls(how),
                           text[start:end]))
+    regs = []   # (receiver, verb, path, handler arguments, start, end)
     for m in re.finditer(rf"\b([\w$]+)\.({VERBS}|all)\(\s*(['\"`])(/[^'\"`]*)\3", text):
-        r = m.group(1)
-        if r not in recv or "${" in m.group(4):     # a path built at run time is reported by unresolved()
+        if m.group(1) not in recv or "${" in m.group(4):   # a path built at run time is reported by unresolved()
             continue
         paren = text.index("(", m.start())
         end = _match(text, paren, "(", ")")
-        args = _split_args(text[paren + 1:end])[1:]
+        regs.append((m.group(1), m.group(2), m.group(4), _split_args(text[paren + 1:end])[1:], m.start(), end))
+    # `router.route('/notes').get(guard, list).post(guard, create)`: one path, a verb per link of the chain
+    for m in re.finditer(r"\b([\w$]+)\.route\(\s*(['\"`])(/[^'\"`]*)\2\s*\)", text):
+        if m.group(1) not in recv or "${" in m.group(3):
+            continue
+        for verb, args, start, end in _route_chain(text, m.end()):
+            regs.append((m.group(1), verb, m.group(3), args, start, end))
+    for r, verb, raw_path, args, reg_start, end in sorted(regs, key=lambda x: x[4]):
         depends, calls, handler, refs = set(), set(), "anonymous", []
         for k, a in enumerate(args):
             if re.match(INLINE_FN, a):
@@ -211,8 +218,8 @@ def _express(path: str, text: str) -> list:
                 if k == len(args) - 1 and re.fullmatch(IDENT, a):
                     handler = a
                     calls |= _calls(_def_body(text, a))
-        p = m.group(4)
-        scope = [(r, m.start())]
+        p = raw_path
+        scope = [(r, reg_start)]
         if r in mounts:
             parent, prefix, pos = mounts[r]
             p = prefix + p
@@ -221,9 +228,9 @@ def _express(path: str, text: str) -> list:
             for u_r, names, pos, pfx in uses:
                 if u_r == recv_name and pos < before and (not pfx or p.startswith(pfx)):
                     depends |= names
-        method = "ANY" if m.group(2) == "all" else m.group(2)
-        route = _route(method, p, handler, _line(text, m.start()), "express", set(), depends, calls,
-                       text[m.start():end])
+        method = "ANY" if verb == "all" else verb
+        route = _route(method, p, handler, _line(text, reg_start), "express", set(), depends, calls,
+                       text[reg_start:end])
         route["refs"] = refs
         if args and handler == "anonymous" and not any(re.match(INLINE_FN, a) for a in args):
             # `app.put('/x', guard())` names no handler of its own. Whether it only guards a route served
@@ -231,6 +238,18 @@ def _express(path: str, text: str) -> list:
             route["registers_only"] = [sorted(_names(a) | _calls(a)) for a in args]
         out.append(route)
     return out
+
+
+def _route_chain(text: str, i: int) -> list:
+    """The verb calls chained after `.route('/path')` ending at i: [(verb, arguments, start, end)]."""
+    out = []
+    while True:
+        m = re.compile(rf"\s*\.({VERBS}|all)\s*\(").match(text, i)
+        if not m:
+            return out
+        end = _match(text, m.end() - 1, "(", ")")
+        out.append((m.group(1), _split_args(text[m.end():end]), m.start(1), end))
+        i = end + 1
 
 
 def _express_path_guards(text: str) -> list:
@@ -418,6 +437,17 @@ def _express_unresolved(text: str) -> list:
             args = _split_args(text[paren + 1:_match(text, paren, "(", ")")])[1:]
             if args and re.match(_INLINE, args[-1]):
                 out.add(f"Express-style routes on `{r}` (not a recognised router)")
+    # `.route(…)` whose verbs cannot be tied to it: a path built at run time, or the route object kept in
+    # a variable and its verbs added somewhere else
+    for m in re.finditer(r"\b([\w$]+)\.route\(\s*([^)]*)\)", text):
+        if m.group(1) not in known:
+            continue
+        arg = m.group(2).strip()
+        if not re.fullmatch(r"(['\"`])/[^'\"`]*\1", arg) or "${" in arg:
+            if arg[:1] in "'\"`" or re.match(r"[\w$.]+\s*(\+|$)", arg):
+                out.add("Express route paths built at run time")
+        elif not _route_chain(text, m.end()):
+            out.add("Express routes added to a stored `route()` object")
     return sorted(out)
 
 
