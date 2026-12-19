@@ -140,8 +140,11 @@ What the numbers hide:
 - Two more harmless edits, to functions serving one user's records, were held on purpose, as described
   under "What that costs".
 
-We have not fixed any of this yet. When we do, these cases stop being a fair test and become
-regression checks, like the first twelve.
+**After the run.** Version 0.3.1 reads that routing style, and reports the forms of it that it still
+cannot follow. With it, all 7 dvws-node cases are stopped, for 16 of 16. That number is a regression
+check like the first twelve, not a held-out result: the fix was written after seeing the misses. The
+9 of 16 above is the fair figure, and [`held-out-results.json`](held-out-results.json) keeps that run.
+The false alarm and the weak reasons on vulpy are unchanged.
 
 ## What it got wrong the first time
 
@@ -171,7 +174,7 @@ defects, each with a test. Finding them was the reason to run this.
   answer comes with its reasons. An optional AI step can suggest extra scenarios for a person
   to review; it cannot declare a failure, and it only runs if you call it.
 - **It says what it could not read.** A file it cannot analyse is reported as a gap, not passed. The
-  held-out test found a case where it does not yet do this; see above.
+  held-out test found a case where it did not; that case is fixed in 0.3.1, and there may be others.
 - **It asks for proof.** A protection counts as verified only when a test tied to it passes on the exact
   version being reviewed.
 - **It is open source** (GPL-3.0), so every claim above can be checked.
