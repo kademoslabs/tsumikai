@@ -154,6 +154,23 @@ def impact(r: dict) -> str:
     return "\n".join(o)
 
 
+def provenance_shown(r: dict) -> bool:
+    """The provenance section is shown when policy enforces it, a manifest was supplied, or a file was
+    rejected. A plain local run with no manifest stays quiet."""
+    p = r.get("provenance") or {}
+    return bool(p.get("evidence")) and (p["mode"] == "require" or bool(p["manifests"])
+                                        or any(e["state"] != "unverified" for e in p["evidence"]))
+
+
+def provenance_lines(r: dict) -> list:
+    p = r["provenance"]
+    o = [f"evidence provenance (policy mode: {p['mode']}; checked with: {p['provider'] or 'no CI provider'})"]
+    for e in p["evidence"]:
+        who = f"{e['job']} in {e['workflow']}, run {e['run_id']} attempt {e['run_attempt']}" if e["manifest"] else "no manifest"
+        o.append(f"  {e['state']:19} {e['file']}  [{who}]" + (f"  {e['reason']}" if e["reason"] else ""))
+    return o
+
+
 def error(reason: str) -> str:
     return "\n".join([
         "# ⚙️ ERROR — no verdict", "",
@@ -441,6 +458,20 @@ def markdown(r: dict) -> str:
             o.append(f"| {b['control']} | `{_cell(b['target'])}` | `{_cell(b['test'])}` (`{b['where']}`){new} | {b['outcome']} |")
         o += ["", "A passing result shows the bound test passed. Whether the test is a meaningful check of the "
               "control is a reviewer's judgement.", "", "</details>"]
+    if provenance_shown(r):
+        p = r["provenance"]
+        o += ["", "<details><summary>Evidence provenance: where each evidence file came from</summary>", "",
+              f"Policy mode: `{p['mode']}`. Checked with: {p['provider'] or 'no CI provider'}.", "",
+              "| File | State | Producer | Run | Digest | Reason |", "|---|---|---|---|---|---|"]
+        for e in p["evidence"]:
+            producer = f"`{_cell(e['job'])}` in `{_cell(e['workflow'])}`" if e["manifest"] else "no manifest"
+            run = f"{_cell(e['run_id'])} (attempt {_cell(e['run_attempt'])})" if e["manifest"] else ""
+            o.append(f"| `{_cell(e['file'])}` | **{e['state']}** | {producer} | {run} | "
+                     f"{('`' + e['digest'] + '`') if e['digest'] else ''} | {_cell(e['reason'])} |")
+        o += ["", ("Only `verified` evidence is used." if p["mode"] == "require" else
+                   "Provenance is reported and does not change this decision.")
+              + " Provenance shows where a result came from, not that the test or finding is right.",
+              "", "</details>"]
     if r["ctm"]["checklist"]:
         o += ["", "<details><summary>Continuous threat modelling checklist triggered by this change</summary>", ""]
         o += [f"- **If** {c['if']}, **then** {c['then']}. ({c['control']})" for c in r["ctm"]["checklist"]]
@@ -479,6 +510,8 @@ def console(r: dict) -> str:
                  f"{len(a['boundaries_affected'])} trust boundary(ies), "
                  f"{len(a['invariants'])} invariant(s), {len(a['cycles'])} cycle(s); "
                  f"{len(a['unmapped_files'])} changed file(s) with no component")
+    if provenance_shown(r):
+        o += ["  " + line for line in provenance_lines(r)]
     weak = [c for c in r.get("capabilities") or [] if c["state"] in ("unsupported", "unknown")]
     for c in weak[:4]:
         o.append(f"  not analysed: {c['component']}: {c['reason']}")

@@ -98,10 +98,18 @@ Terraform plans, credentials or raw evidence are published. Because `GITHUB_STEP
 step, the Action exposes a copy of the markdown it wrote through its `summary` output and the assertion
 reads that copy.
 
+## Evidence provenance jobs
+
+`provenance / produce` writes a JUnit file and its [evidence manifest](../docs/provenance.md) and uploads
+both as one artifact. `provenance / verify` downloads them and asks the GitHub API about the run. It
+asserts three things: the evidence is `verified`; the same evidence claimed for another job is
+`producer_mismatch`; and the file, once changed after upload, is `integrity_failure`.
+
 ## Permissions, forks and merge queues
 
 - The workflow triggers on `pull_request` and `merge_group`, never `pull_request_target`, and requests
-  only `contents: read`. It uses no repository secrets, so fork pull requests run the same way as branches
+  only `contents: read`. One job, `provenance / verify`, adds `actions: read` so it can read its own run,
+  jobs and artifact. It uses no repository secrets, so fork pull requests run the same way as branches
   from the repository itself.
 - The application checkout is unprivileged. There is no privileged follow-up job that executes candidate
   code, and the Action does not receive deployment credentials.
@@ -128,7 +136,7 @@ reads that copy.
 ## What this does not cover
 
 - GitHub Marketplace publication, which is out of scope for the Action integration issue.
-- Evidence provenance beyond the revision: tsumikai cannot prove which repository, workflow or run produced
-  a JUnit file. The consumer workflow keeps evidence in the same job and checkout to reduce that risk.
+- Evidence provenance on CI systems other than GitHub Actions. The `provenance` jobs below cover GitHub;
+  elsewhere a manifest is reported as `unverified`. See [Evidence provenance](../docs/provenance.md).
 - Merge queue behaviour of a specific repository's branch protection settings. The workflow handles the
   `merge_group` event; platform configuration remains a repository-owner step.

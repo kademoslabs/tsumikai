@@ -5,6 +5,36 @@ Notable changes to tsumikai, newest first. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); while the version is below 1.0, a minor
 release may change a decision or an output format, and the entry will say so.
 
+## [0.4.0] - 2026-12-21
+
+Evidence provenance. No decision changes on upgrade: the default mode only reports. Reports and the
+JSON decision gain a provenance section.
+
+### Added
+
+- **Evidence provenance.** tsumikai can now check where a JUnit or SARIF file came from: the
+  repository, workflow, job and run that produced it, whether the file is the one that run uploaded,
+  whether the run finished, and how old it is. Each file gets one state: `verified`, `unverified`,
+  `revision_mismatch`, `repository_mismatch`, `producer_mismatch`, `integrity_failure`, `incomplete`,
+  `expired`, `unsupported` or `ambiguous`. See [Evidence provenance](docs/provenance.md).
+- A versioned evidence manifest (`schema_version: 1`), written in the producing job by
+  `tsumikai evidence manifest` and passed to the gate with `--evidence-manifest` or the Action's
+  `evidence-manifest` input.
+- `tsumikai evidence verify` checks evidence against its manifest without running the gate.
+- A GitHub Actions provider confirms a manifest against the run, its jobs and its artifact through the
+  GitHub API. It needs `permissions: actions: read`. On other CI systems, and locally, a manifest is
+  reported as `unverified`.
+- Policy `evidence.provenance`: `mode` (`off`, `report`, `require`), `repository`, `producers` and
+  `max_age_hours`. With `require`, only verified evidence is used: anything else gives no credit, so a
+  mandatory control stays amber. Rejected evidence never turns the gate red, and a provider that cannot
+  be reached is exit 3.
+- `tsumikai doctor` shows the provenance mode.
+
+### Changed
+
+- The JSON decision has a new `provenance` object and `evidence_inputs.manifests`. `schema_version`
+  stays `2`; nothing was removed.
+
 ## [0.3.1] - 2026-12-19
 
 This fix can turn a change that passed under 0.3.0 amber, for Express applications that declare
@@ -120,6 +150,7 @@ First release on PyPI.
 - Coverage gaps: a changed file that cannot be analysed is amber, not a silent pass.
 - A composite GitHub Action (`action.yml`) and ready-to-copy CircleCI and GitHub Actions configurations.
 
+[0.4.0]: https://github.com/kademoslabs/tsumikai/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/kademoslabs/tsumikai/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/kademoslabs/tsumikai/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kademoslabs/tsumikai/compare/v0.1.1...v0.2.0

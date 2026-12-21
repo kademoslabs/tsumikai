@@ -15,7 +15,7 @@ import sys
 
 import yaml
 
-from . import __version__, engine, report, validate
+from . import __version__, engine, provenance, report, validate
 from .config import DATA, DIR
 from .engine import RunError
 from .trees import DirTree, GitTree, git, is_git
@@ -94,7 +94,9 @@ def _run(a, default_full: bool = False):
                        "trusted: " + "; ".join(validate.fmt(errors)) + ". Run `tsumikai validate`.")
     r = engine.run(head, base, cfg, head_sha=sha, junit_paths=g("junit"), plan_path=g("tf_plan"),
                    base_plan_path=g("base_tf_plan"), sarif_paths=g("findings"), hypotheses_path=g("hypotheses"),
-                   reviewed_by=g("reviewed_by"))
+                   reviewed_by=g("reviewed_by"), manifest_paths=g("evidence_manifest"),
+                   provider=_provider(cfg.policy, g("provenance_provider") or "auto",
+                                      g("evidence_manifest")))
     r["notes"] += [f"Input warning: {w}" for w in validate.fmt(warnings)]
     skipped = _untracked(head)
     r["untracked"] = skipped
@@ -102,6 +104,86 @@ def _run(a, default_full: bool = False):
         r["notes"].append(f"{len(skipped)} untracked file(s) were not evaluated ({', '.join(skipped[:5])}"
                           + ("…" if len(skipped) > 5 else "") + "). Stage them with `git add` to include them.")
     return r, cfg
+
+
+def _provider(policy: dict, choice: str, manifests=None):
+    """The CI provider that can confirm where evidence came from, or None outside a supported CI."""
+    p = policy["evidence"]["provenance"]
+    if p["mode"] in ("off", False):
+        return None
+    try:
+        found = provenance.provider_from_env(os.environ, choice, p.get("repository"))
+    except provenance.ProviderError as e:
+        raise RunError(f"evidence provenance could not be checked: {e}") from e
+    if found is None and manifests and p["mode"] == "require" and choice != "none" \
+            and os.environ.get("GITHUB_ACTIONS") == "true":
+        raise RunError("evidence provenance could not be checked: policy requires verified evidence, but this "
+                       "GitHub Actions job has no token to ask GitHub with. Use the Action's "
+                       "`evidence-manifest` input, or set GITHUB_TOKEN, and give the job "
+                       "`permissions: actions: read`.")
+    return found
+
+
+def cmd_evidence_manifest(a) -> int:
+    """Run in the job that produces evidence, after the tests, also when they fail."""
+    files = [(p, "junit") for p in a.junit or []] + [(p, "sarif") for p in a.findings or []]
+    if not files:
+        print("tsumikai evidence manifest: name at least one --junit or --findings file", file=sys.stderr)
+        return 2
+    m, warnings = provenance.build_manifest(
+        files, os.environ, repository_id=a.repository, revision=a.revision, workflow_id=a.workflow,
+        job_id=a.job, run_id=a.run_id, run_attempt=a.run_attempt, artifact=a.artifact,
+        environment=a.environment, producer=a.producer, producer_version=a.producer_version,
+        completion_status=a.status)
+    if not m["revision"] and is_git("."):
+        m["revision"] = git(".", "rev-parse", "HEAD").decode().strip()
+    for w in warnings:
+        print(f"tsumikai: {w}", file=sys.stderr)
+    with open(a.out, "w") as f:
+        json.dump(m, f, indent=2)
+        f.write("\n")
+    print(f"wrote {a.out}: {len(m['subjects'])} file(s), job `{m['job_id']}` of {m['workflow_id']} "
+          f"({m['provider']}), production {m['completion_status']}")
+    return 0
+
+
+def cmd_evidence_verify(a) -> int:
+    """Check evidence files against their manifests without running the gate. Exit 0 when every file is
+    verified, 1 when any is not, 3 when the CI provider could not be asked."""
+    policy_file = os.path.join(a.repo, DIR, "policy.yaml")
+    try:
+        raw = (yaml.safe_load(open(policy_file)) or {}) if os.path.isfile(policy_file) else {}
+    except (OSError, yaml.YAMLError) as e:
+        print(f"tsumikai: {policy_file} could not be read ({e})", file=sys.stderr)
+        return EXIT_ERROR
+    p = {"mode": "require", "repository": None, "producers": [], "max_age_hours": 24,
+         **(((raw.get("evidence") or {}).get("provenance")) or {})}
+    if a.repository:
+        p["repository"] = a.repository
+    if a.workflow:
+        p["producers"] = [{"workflow": a.workflow, "jobs": a.job or []}]
+    if a.max_age_hours is not None:
+        p["max_age_hours"] = a.max_age_hours
+    sha = a.revision or ""
+    if not sha and is_git(a.repo):
+        sha = git(a.repo, "rev-parse", "HEAD").decode().strip()
+    files = [(f, "junit") for f in a.junit or []] + [(f, "sarif") for f in a.findings or []]
+    try:
+        provider = provenance.provider_from_env(os.environ, a.provenance_provider, p.get("repository"))
+        exp = provenance.Expected.from_policy({"evidence": {"provenance": p}}, sha, a.environment, None,
+                                              getattr(provider, "repository", None))
+        section = provenance.assess(files, a.manifest, exp, provider)
+    except (provenance.ProviderError, OSError) as e:
+        print(f"⚙ ERROR — evidence provenance could not be checked\n  {e}", file=sys.stderr)
+        return EXIT_ERROR
+    if a.format == "json":
+        print(json.dumps(section, indent=2))
+    else:
+        print("\n".join(report.provenance_lines({"provenance": section})))
+        for m in section["manifests"]:
+            if m["state"] in ("unsupported", "ambiguous"):
+                print(f"  manifest {m['path']}: {m['reason']}")
+    return 0 if files and all(e["state"] == "verified" for e in section["evidence"]) else 1
 
 
 def _untracked(head) -> list:
@@ -305,6 +387,9 @@ def cmd_doctor(a) -> int:
             + ("…" if len(missing) > 5 else "")))
     if not cfg.policy["evidence"]["require_revision"]:
         line("warn", "policy does not require JUnit files to name their revision (evidence.require_revision)")
+    mode = cfg.policy["evidence"]["provenance"]["mode"]
+    line("ok" if mode == "require" else "warn", f"evidence provenance is `{mode}` (evidence.provenance.mode)"
+         + ("" if mode == "require" else ": evidence is accepted without checking which workflow produced it"))
     print(f"\n{problems} problem(s). [FAIL] under 'can analyse' means changes to those files will be amber until "
           "reviewed, not silently passed.")
     return 1 if problems else 0
@@ -439,6 +524,10 @@ def _scope_args(c) -> None:
     c.add_argument("--tf-plan", help="`terraform show -json` output: the effective configuration")
     c.add_argument("--base-tf-plan", help="the same for the base revision, when comparing plan to plan")
     c.add_argument("--findings", action="append", help="SARIF from an external scanner (repeatable)")
+    c.add_argument("--evidence-manifest", action="append", help="evidence manifest written by `tsumikai "
+                   "evidence manifest` in the job that produced the JUnit or SARIF files (repeatable)")
+    c.add_argument("--provenance-provider", choices=["auto", "github-actions", "none"], default="auto",
+                   help="CI provider asked to confirm where evidence came from (default: detected)")
     c.add_argument("--hypotheses", help="JSON list of proposed (e.g. AI-generated) threat scenarios")
     c.add_argument("--reviewed-by", help="identity of a designated reviewer who approved this change, as "
                    "attested by the pipeline; clears coverage gaps, removed guard registrations, hypotheses "
@@ -521,6 +610,40 @@ def main(argv=None) -> int:
                    "controls that need a passing test are recorded as debt even where the test exists")
     b.add_argument("--today", help=argparse.SUPPRESS)
     b.set_defaults(fn=cmd_baseline)
+
+    ev = sub.add_parser("evidence", help="write or check an evidence manifest: where test and scanner "
+                        "results came from").add_subparsers(dest="evidence_cmd", required=True)
+    em = ev.add_parser("manifest", help="write the manifest in the job that produced the evidence")
+    em.add_argument("--junit", action="append", help="JUnit XML this job produced (repeatable)")
+    em.add_argument("--findings", action="append", help="SARIF this job produced (repeatable)")
+    em.add_argument("--out", default=provenance.DEFAULT_MANIFEST)
+    em.add_argument("--job", help="the job's name as the CI provider shows it, for example `test (3.12)` "
+                    "(default: the CI job key)")
+    em.add_argument("--artifact", help="name of the CI artifact the evidence and this manifest are uploaded in")
+    em.add_argument("--status", choices=provenance.COMPLETION, default="complete", help="whether evidence "
+                    "production finished. A complete run may contain failing tests")
+    em.add_argument("--environment", help="environment the evidence applies to")
+    em.add_argument("--producer", help="tool that wrote the evidence, for example pytest")
+    em.add_argument("--producer-version")
+    for flag in ("--repository", "--revision", "--workflow", "--run-id"):
+        em.add_argument(flag, help="override the value read from the CI environment")
+    em.add_argument("--run-attempt", type=int, help="override the value read from the CI environment")
+    em.set_defaults(fn=cmd_evidence_manifest)
+    evv = ev.add_parser("verify", help="check evidence files against their manifests without running the gate",
+                        epilog="exit codes: 0 every file verified, 1 otherwise, 3 the CI provider could not be asked")
+    evv.add_argument("--repo", default=".", help="repository whose .tsumikai/policy.yaml names the approved producers")
+    evv.add_argument("--manifest", action="append", required=True)
+    evv.add_argument("--junit", action="append")
+    evv.add_argument("--findings", action="append")
+    evv.add_argument("--repository", help="expected repository (owner/name); overrides policy")
+    evv.add_argument("--revision", help="expected revision (default: git HEAD)")
+    evv.add_argument("--workflow", help="approved workflow path; overrides policy")
+    evv.add_argument("--job", action="append", help="required job name for --workflow (repeatable)")
+    evv.add_argument("--environment")
+    evv.add_argument("--max-age-hours", type=float)
+    evv.add_argument("--provenance-provider", choices=["auto", "github-actions", "none"], default="auto")
+    evv.add_argument("--format", choices=["console", "json"], default="console")
+    evv.set_defaults(fn=cmd_evidence_verify)
 
     a = ap.parse_args(argv)
     return a.fn(a)

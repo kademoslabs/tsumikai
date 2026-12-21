@@ -4,11 +4,13 @@
 #   * scenarios runs the full decision contract (all 12 issue scenarios) through the CLI the Action runs.
 #   * action runs the published composite Action path against a disposable consumer repository, in both
 #     advisory and enforcement modes, and asserts job conclusions, outputs, reports and artefacts.
+#   * provenance writes an evidence manifest in one job and verifies it in another against the GitHub API:
+#     the same evidence is verified, and a file changed after upload is rejected.
 #   * required is the single branch-protection check. It fails when any dependency fails, is cancelled or
 #     is skipped, so a missing evaluator can never look like a successful security decision.
 #
 # Security: this workflow only reacts to `pull_request` (never `pull_request_target`) and `merge_group`,
-# requests `contents: read`, uses no secrets, and keeps the untrusted consumer checkout unprivileged.
+# requests `contents: read` (the provenance verifier adds `actions: read`), uses no secrets, and keeps the untrusted consumer checkout unprivileged.
 # There are deliberately no path filters or job-level `if:` on the evaluator jobs: GitHub treats a skipped
 # required check as a pass. Every Action change therefore reruns this suite.
 # Third-party actions are pinned to a commit; the comment beside each names the release.
@@ -120,15 +122,89 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  provenance-produce:
+    name: provenance / produce
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install tsumikai
+        run: python -m pip install .
+      - name: Write evidence and its manifest
+        run: |
+          mkdir evidence-out
+          cp examples/exports-api/evidence/junit.xml evidence-out/junit.xml
+          cd evidence-out
+          tsumikai evidence manifest --junit junit.xml --job "provenance / produce" \
+            --artifact provenance-evidence --producer pytest
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: provenance-evidence
+          path: evidence-out/
+          if-no-files-found: error
+          retention-days: 1
+
+  provenance-verify:
+    name: provenance / verify
+    needs: provenance-produce
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read    # read this run, its jobs and its artifact; nothing is written
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install tsumikai
+        run: python -m pip install .
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: provenance-evidence
+          path: evidence-in
+      - name: Evidence produced by this run is verified
+        run: |
+          tsumikai evidence verify --manifest evidence-in/tsumikai-evidence.json --junit evidence-in/junit.xml \
+            --repository "$GITHUB_REPOSITORY" --revision "$GITHUB_SHA" \
+            --workflow .github/workflows/integration.yml --job "provenance / produce"
+      - name: Evidence claimed for another job is rejected
+        run: |
+          status=0
+          out="$(tsumikai evidence verify --manifest evidence-in/tsumikai-evidence.json --junit evidence-in/junit.xml \
+            --repository "$GITHUB_REPOSITORY" --revision "$GITHUB_SHA" \
+            --workflow .github/workflows/integration.yml --job "some other job")" || status=$?
+          echo "$out"
+          test "$status" = "1"
+          echo "$out" | grep -q producer_mismatch
+      - name: A file changed after upload is rejected
+        run: |
+          echo "<!-- changed after upload -->" >> evidence-in/junit.xml
+          status=0
+          out="$(tsumikai evidence verify --manifest evidence-in/tsumikai-evidence.json --junit evidence-in/junit.xml \
+            --repository "$GITHUB_REPOSITORY" --revision "$GITHUB_SHA" \
+            --workflow .github/workflows/integration.yml --job "provenance / produce")" || status=$?
+          echo "$out"
+          test "$status" = "1"
+          echo "$out" | grep -q integrity_failure
+
   required:
     name: action integration required
     if: always()
-    needs: [scenarios, action]
+    needs: [scenarios, action, provenance-produce, provenance-verify]
     runs-on: ubuntu-latest
     steps:
       - name: Fail unless every integration job succeeded
         run: |
           echo "scenarios: ${{ needs.scenarios.result }}"
           echo "action: ${{ needs.action.result }}"
+          echo "provenance: ${{ needs.provenance-produce.result }} / ${{ needs.provenance-verify.result }}"
           test "${{ needs.scenarios.result }}" = "success"
           test "${{ needs.action.result }}" = "success"
+          test "${{ needs.provenance-produce.result }}" = "success"
+          test "${{ needs.provenance-verify.result }}" = "success"

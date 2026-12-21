@@ -222,6 +222,37 @@ def check(cfg: Config) -> tuple[list, list]:
             err.append((P, "mandatory_controls", f"`{c}` is not a control in the catalogue"))
     for k in (p.get("debt_due_days") or {}):
         enum(P, "debt_due_days", k, SEVERITIES)
+    prov = (p.get("evidence") or {}).get("provenance") if isinstance(p.get("evidence"), dict) else None
+    if prov is not None and not isinstance(prov, dict):
+        err.append((P, "evidence.provenance", "must be a mapping"))
+    elif prov:
+        f = "evidence.provenance"
+        for k in sorted(set(prov) - {"mode", "repository", "producers", "max_age_hours"}):
+            err.append((P, f"{f}.{k}", "unknown setting (misspelt? it would be ignored)"))
+        enum(P, f + ".mode", "off" if prov.get("mode") is False else prov.get("mode"), ["off", "report", "require"])
+        repo = prov.get("repository")
+        if repo is not None and not (isinstance(repo, str) and re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo)):
+            err.append((P, f + ".repository", f"`{repo}` is not a repository name (owner/name)"))
+        age = prov.get("max_age_hours")
+        if age is not None and (isinstance(age, bool) or not isinstance(age, (int, float)) or age <= 0):
+            err.append((P, f + ".max_age_hours", f"`{age}` is not a positive number of hours"))
+        producers = prov.get("producers") or []
+        if not isinstance(producers, list):
+            err.append((P, f + ".producers", "must be a list of {workflow, jobs}"))
+            producers = []
+        for i, x in enumerate(producers):
+            g = f"{f}.producers[{i}]"
+            if not isinstance(x, dict) or not isinstance(x.get("workflow"), str) or not x.get("workflow"):
+                err.append((P, g + ".workflow", "missing: the path of the workflow that produces evidence"))
+                continue
+            for k in sorted(set(x) - {"workflow", "jobs"}):
+                err.append((P, f"{g}.{k}", "unknown setting (misspelt? it would be ignored)"))
+            jobs = x.get("jobs") or []
+            if not isinstance(jobs, list) or not all(isinstance(j, str) and j for j in jobs):
+                err.append((P, g + ".jobs", "must be a list of job names"))
+        if prov.get("mode") == "require" and not producers:
+            err.append((P, f + ".producers", "empty: with mode `require` no evidence could ever be verified. "
+                        "Name the workflow and jobs that produce it"))
 
     # ---- exceptions and baseline
     E, B = f"{DIR}/exceptions.yaml", f"{DIR}/baseline.yaml"
