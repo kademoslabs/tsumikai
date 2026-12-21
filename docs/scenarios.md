@@ -79,10 +79,25 @@ each need their own evidence for the same control.
 |---|---|---|
 | A change edits a Django URL configuration: `path()`, `re_path()`, `include()`, a nested URLconf, a Django REST Framework router | Amber "Unsupported framework coverage", file and framework named, with what clears it | `test_a_basic_django_url_configuration_is_named_as_one`, `test_django_include_and_re_path_are_reported`, `test_a_nested_url_configuration_is_found_through_include`, `test_django_rest_framework_router_registration_is_reported` |
 | A Django route changes with no API inventory; and with `coverage_gaps: advisory` | Amber; with `advisory`, green with the gap listed | `test_changed_django_routes_follow_the_coverage_policy` |
-| A Django URL configuration changes and an OpenAPI document is supplied | Still amber until reviewed; the document stays inventory only | `test_django_with_an_openapi_document_keeps_the_gap_and_the_inventory_class` |
+| A Django URL configuration changes and an OpenAPI document declares some of its routes | Amber; the gap names each route the document does not account for; the document stays inventory only | `test_django_routes_are_read_and_compared_with_the_document` |
+| Every Django route is read exactly and declared in the document | The URLconf gap clears; each operation is declared-only and still needs evidence | `test_a_complete_document_clears_the_urlconf_gap_without_crediting_any_control` |
+| The view behind a matched Django route changes | The operation shows as changed | `test_a_changed_view_behind_a_matched_route_shows_as_a_changed_operation` |
+| A Django route cannot be read exactly: unstated methods, an outside include, an unknown base class, a wrapper, a star import, inline views | Unresolved; the gap stays and gives the reason | `test_what_django_cannot_state_exactly_is_unresolved_and_keeps_the_gap`, `test_default_router_root_and_unknown_viewset_bases`, `test_anything_that_could_hide_a_route_keeps_the_gap`, `test_actions_of_a_base_viewset_in_the_repository_are_routes_too` |
+| A URLconf includes a module chosen at run time | Files that assign `urlpatterns` become gaps | `test_a_module_included_at_run_time_makes_candidate_files_a_gap` |
+| A file uses Django Ninja | Gap naming Django Ninja; its routes are never matched to a document | `test_django_ninja_is_named_and_its_routes_are_not_paired` |
 | Ordinary Python has a variable named `urlpatterns` | No Django warning | `test_an_unrelated_urlpatterns_variable_is_not_django`, `test_fastapi_and_flask_extraction_is_unchanged_by_django_detection` |
 | A change adds or edits files of a framework tsumikai does not extract (Django, gRPC, GraphQL…) | Amber, framework named; stays listed as unsupported on later runs | `test_django_files_are_a_visible_gap_not_a_silent_pass`, `test_unsupported_frameworks_in_pattern_languages_are_flagged` |
 | OpenAPI and code disagree | Reported both ways; contract-only operations need proof | `test_openapi_is_reconciled_with_code_not_trusted` |
+| Source and document agree | `matched` | `test_matching_source_and_specification` |
+| Same template, different parameter names | `matched`, both spellings kept | `test_equivalent_path_parameters_with_different_names_keep_both_identities` |
+| Operation only in the document | `specification_only` | `test_missing_source_operation_is_specification_only` |
+| Operation only in source | `source_only` | `test_missing_specification_operation_is_source_only` |
+| Same path, different HTTP methods | `conflicting`; never paired | `test_conflicting_http_methods_are_never_paired` |
+| More than one possible counterpart | `ambiguous`; no pairing | `test_ambiguous_route_templates_get_no_pairing` |
+| Two services with similar paths | Kept apart by document scope | `test_multiple_services_with_similar_paths_stay_apart` |
+| Empty or incomplete document, or incomplete source analysis | Document reported `empty`; operations `unresolved` | `test_empty_or_incomplete_openapi_inventory`, `test_an_empty_document_is_reported` |
+| Reconciliation in the Markdown, console, coverage and JSON outputs | Present in each; earlier JSON fields kept | `test_reconciliation_is_in_every_report_and_old_fields_remain` |
+| The document declares `security` for an operation | No control is credited | `test_an_openapi_declaration_never_establishes_a_control` |
 | Many findings share one root cause | One summary line; every item kept | `test_many_findings_with_one_root_cause_are_one_line` |
 | New files are not staged | Reported as not evaluated | `test_doctor_and_untracked_files` |
 

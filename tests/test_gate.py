@@ -1305,21 +1305,6 @@ def test_an_unrelated_urlpatterns_variable_is_not_django(pr):
     assert "Django" not in report.markdown(r)
 
 
-def test_django_with_an_openapi_document_keeps_the_gap_and_the_inventory_class(pr):
-    base, head = pr
-    spec = "openapi: 3.0.0\npaths:\n  /billing/exports/{pk}:\n    get: {operationId: export}\n"
-    for d in (base, head):
-        (d / "openapi.yaml").write_text(spec)
-    r, gaps = _django(pr, {"billing/urls.py": DJANGO_URLS})
-    g = gaps["billing/urls.py"]
-    assert r["verdict"] == "amber"                                   # an inventory narrows the gap, it does not close it
-    assert "API inventory (openapi.yaml)" in g["reason"] and "cannot confirm that it matches" in g["reason"]
-    assert "confirms the API inventory still matches" in g["clears"]
-    assert next(c for c in r["capabilities"] if c["component"] == "OpenAPI contract")["state"] == "inventory_only"
-    assert "route:GET /billing/exports/{pk}" in r["contract"]["unimplemented"]     # declared, not credited as code
-    assert check(base, head, reviewed_by="@acme/appsec")["verdict"] == "green"
-
-
 def test_changed_django_routes_follow_the_coverage_policy(pr):
     base, head = pr
     for d in (base, head):

@@ -688,8 +688,10 @@ def openapi(path: str, text: str) -> dict:
         bases = {doc["basePath"].rstrip("/")}
     base = bases.pop() if len(bases) == 1 else ""
     base = base if base.startswith("/") and "{" not in base else ""
-    routes = []
+    routes, unread = [], []
     for p, item in doc["paths"].items():
+        if isinstance(item, dict) and "$ref" in item:       # a path item kept in another file is not read
+            unread.append(_norm(base + str(p)))
         for method, op in (item or {}).items():
             if method.lower() not in ("get", "post", "put", "patch", "delete") or not isinstance(op, dict):
                 continue
@@ -702,4 +704,4 @@ def openapi(path: str, text: str) -> dict:
             if controller and op.get("operationId") and "." not in str(op["operationId"]):
                 r["handler"] = f"{controller}.{op['operationId']}"
             routes.append(r)
-    return {"routes": routes}
+    return {"routes": routes, "unread": unread}

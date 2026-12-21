@@ -6,7 +6,7 @@ import ast
 import hashlib
 import re
 
-from . import detect
+from . import extract_django
 from .evidence import norm_target
 
 HTTP = {"get", "post", "put", "patch", "delete", "head", "options"}
@@ -57,6 +57,7 @@ def extract(path: str, src: str) -> dict:
     """Raises SyntaxError when the file can't be parsed: the caller records that as a coverage gap."""
     tree = ast.parse(src)
     default_fw = "fastapi" if re.search(r"^\s*(from|import)\s+fastapi", src, re.M) else "flask"
+    ninja = bool(re.search(r"^\s*(from|import)\s+ninja(_extra)?\b", src, re.M))
     routers, defs, funcs, imports, includes = {}, {}, {}, {}, []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -82,6 +83,8 @@ def extract(path: str, src: str) -> dict:
             if ctor in ("FastAPI", "APIRouter"):
                 routers[node.targets[0].id] = ("fastapi", _str(_kw(node.value, "prefix")) or "",
                                                _deps(_kw(node.value, "dependencies")))
+            elif ctor in ("NinjaAPI", "Router", "NinjaExtraAPI") and ninja:
+                routers[node.targets[0].id] = ("django-ninja", "", set())
             elif ctor in ("Flask", "Blueprint"):
                 routers[node.targets[0].id] = ("flask", _str(_kw(node.value, "url_prefix")) or "", set())
 
@@ -125,7 +128,8 @@ def extract(path: str, src: str) -> dict:
                     "digest": _sha(ast.dump(fn) + prefix + ",".join(sorted(rdeps))),
                 })
     return {"routes": routes, "defs": defs, "funcs": funcs, "imports": imports, "includes": includes,
-            "bindings": bindings, "urlconf": detect.urlconf(tree)}
+            "bindings": bindings, "urlconf": extract_django.scan(tree),
+            "djviews": extract_django.views(tree)}
 
 
 def _asserts(fn) -> int:

@@ -5,28 +5,56 @@ Notable changes to tsumikai, newest first. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); while the version is below 1.0, a minor
 release may change a decision or an output format, and the entry will say so.
 
-## [0.4.1] - 2026-12-21
+## [0.5.0] - 2026-12-21
 
-Django URL configurations are reported as what they are. One decision changes: see **Fixed**.
+API inventory reconciliation, and Django routes read as an inventory. Some decisions and one report
+title change: see **Changed** and **Fixed**. (0.4.1 was not released; its changes are part of this
+version.)
+
+### Added
+
+- **API inventory reconciliation.** Each OpenAPI document is compared with the operations found in
+  source code. Every operation gets one state: `matched`, `source_only`, `specification_only`,
+  `ambiguous`, `conflicting` or `unresolved`. Parameter names are not part of an operation's identity,
+  HTTP methods are never crossed, and a document only describes the source under its own directory. See
+  [OpenAPI is reconciled, not trusted](docs/supported-stacks.md#openapi-is-reconciled-not-trusted).
+- The reconciliation is in the pull-request report ("API inventory"), in `tsumikai coverage`, on the
+  console, and in the JSON decision under `contract`: `summary`, `operations[]` and `documents[]`. The
+  earlier `correlated`, `undocumented` and `unimplemented` lists remain.
+- **Django routes are read as an inventory.** `path()`, `re_path()`, `url()`, nested `include()`,
+  function and class-based views, and Django REST Framework routers, viewsets and `@action` routes are
+  read for their paths and HTTP methods. Views, permissions and middleware are still not analysed. See
+  [Django URL configurations](docs/supported-stacks.md#django-url-configurations).
+- Django Ninja is detected and named. A file that uses it is a coverage gap.
+- An empty OpenAPI document, and a path item kept in another file, are reported.
 
 ### Changed
 
 - A changed Django URL configuration is reported as "Unsupported framework coverage", with the file,
-  the framework and the constructs found (`path()`, `re_path()`, `url()`, `include()`,
-  `i18n_patterns()`, Django REST Framework router registration). The report says what clears it.
-  Detection reads the syntax tree and imports, never the file name. See
-  [Django URL configurations](docs/supported-stacks.md#django-url-configurations).
+  the framework, the constructs found and what clears it. Detection reads the syntax tree and imports,
+  never the file name.
+- **An OpenAPI document can now clear a Django URL configuration gap,** when every route in the file is
+  read exactly and matched to a declared operation. Each such operation is declared-only: its controls
+  still need a passing bound test or an owner assumption. If any route is missing from the document or
+  cannot be read exactly, the gap stays and names it.
+- **A route and a declared operation that differ only in parameter names are now one operation.**
+  Before, `GET /exports/{export_id}` in code and `GET /exports/{id}` in the document were two elements,
+  and the declared one needed its own evidence. Such a change could be amber and is now assessed once,
+  from code.
 - The title of a gap for any framework tsumikai does not extract is now
   "Unsupported framework coverage: <framework> in <file>" (was "Coverage gap: <file>"). Each such gap
   in the JSON decision has a `framework` field.
-- When an OpenAPI document is present, the gap says the operations are known from the inventory only
-  and that a reviewer must confirm it matches. The document is still classed as inventory only.
+- A declared operation with no implementation is `unresolved`, not `specification_only`, where the
+  repository uses a framework tsumikai does not extract.
+- Routes from Django Ninja decorators are labelled `django-ninja` (they were labelled `flask`).
 
 ### Fixed
 
 - A nested URL configuration that imports nothing from Django (for example `urlpatterns` built from
   another module) parsed cleanly and passed with no gap. It is now a gap when another URL
   configuration includes it or `ROOT_URLCONF` names it. Such a change was green and is now amber.
+- When a URL configuration includes a module chosen at run time, files that assign `urlpatterns` are
+  reported as possible URL configurations.
 - Routers from `rest_framework_nested` and subclasses of Django REST Framework routers are recognised.
 
 ## [0.4.0] - 2026-12-21
@@ -174,7 +202,7 @@ First release on PyPI.
 - Coverage gaps: a changed file that cannot be analysed is amber, not a silent pass.
 - A composite GitHub Action (`action.yml`) and ready-to-copy CircleCI and GitHub Actions configurations.
 
-[0.4.1]: https://github.com/kademoslabs/tsumikai/compare/v0.4.0...v0.4.1
+[0.5.0]: https://github.com/kademoslabs/tsumikai/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kademoslabs/tsumikai/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/kademoslabs/tsumikai/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/kademoslabs/tsumikai/compare/v0.2.0...v0.3.0

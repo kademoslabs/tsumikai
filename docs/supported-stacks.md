@@ -38,7 +38,7 @@ the same way as any gap: a designated reviewer (`--reviewed-by`), or the owners 
 
 | Language | Detected |
 |---|---|
-| Python | Django, Django REST Framework, aiohttp, Tornado, Sanic, Falcon, Bottle, Pyramid, Litestar, Starlette routing, gRPC, GraphQL (graphene, strawberry, ariadne) |
+| Python | Django, Django REST Framework, Django Ninja, aiohttp, Tornado, Sanic, Falcon, Bottle, Pyramid, Litestar, Starlette routing, gRPC, GraphQL (graphene, strawberry, ariadne) |
 | JavaScript / TypeScript | hapi, restify, Hono, Elysia, tRPC, GraphQL servers, gRPC |
 | Go | gRPC, GraphQL (gqlgen, graphql-go), Beego, go-restful |
 | Java / Kotlin | JAX-RS, Micronaut, Vert.x, Spring WebFlux router functions, gRPC, Ktor |
@@ -52,18 +52,21 @@ yields no routes and no gap: check `tsumikai coverage` when onboarding.
 
 ### Django URL configurations
 
-A Django URL configuration (URLconf) is where a service declares its routes. tsumikai does not extract
-them, so a changed URLconf is reported by name:
+A Django URL configuration (URLconf) is where a service declares its routes. tsumikai reads the routes
+as an **inventory**: which paths exist and which HTTP methods each answers. It does not analyse the views
+behind them, so permission classes, decorators and middleware are not read.
+
+A changed URLconf is reported by name:
 
 ```
 🟡 Unsupported framework coverage: Django in billing/urls.py
      why:    Django URL configuration detected (path(), include()), but route extraction is incomplete:
-             the routes it declares, and the views and permissions behind them, are not modelled
-     clears: Supply an API inventory (an OpenAPI document) so the operations are modelled, and obtain a
+             3 route(s) were read as an inventory, and the views and permissions behind them are not modelled
+     clears: Supply an API inventory (an OpenAPI document) that declares these routes ... or obtain a
              coverage review ... or extend framework support.
 ```
 
-A file is treated as a URLconf when one of these is true. The file name is never used.
+**What makes a file a URLconf.** One of these must be true. The file name is never used.
 
 | Signal | Example |
 |---|---|
@@ -71,48 +74,115 @@ A file is treated as a URLconf when one of these is true. The file name is never
 | It registers on a Django REST Framework router | `router = DefaultRouter()` then `router.register(...)`, including router subclasses and `rest_framework_nested` |
 | It assigns `urlpatterns` and imports Django or Django REST Framework | `urlpatterns = router.urls` |
 | It assigns `urlpatterns` and an established URLconf names it | `include("billing.urls")` in another URLconf, or `ROOT_URLCONF = "billing.urls"` |
-
-The last row matters for a nested URLconf that builds its list from another module and imports nothing
-from Django. On its own such a file is ordinary Python. Once a URLconf includes it, it is a gap too.
+| It assigns `urlpatterns`, and a URLconf in the repository includes a module chosen at run time | `include(f"{PLUGIN}.urls")` somewhere else: this file may be the one |
 
 A Python file that only happens to have a variable called `urlpatterns`, or its own functions called
-`path` or `include`, gets no Django warning.
+`path` or `include`, gets no Django warning, unless the last row applies.
 
-What the gap does and does not mean:
+**What is read.**
 
-- **It follows `gate.coverage_gaps`.** With `review` the change is amber. With `advisory` the gap is
-  listed and does not hold the change.
-- **An OpenAPI document narrows it and does not clear it.** The operations in the document are modelled
-  as *inventory only*. tsumikai cannot confirm the document matches the URLconf, so a reviewer still
-  confirms it (`--reviewed-by`).
-- **Routes are not extracted.** Paths, views, permission classes, decorators and middleware are not
-  read. A route added in a URLconf and missing from the OpenAPI document is not modelled.
-- **Routes built at run time are not seen.** A URLconf that is neither recognisable on its own nor named
-  by `include("…")` or `ROOT_URLCONF` with a literal string is not detected. A module passed to
-  `include()` as a variable is followed only when it is a plain import.
-- **Other Django files are still gaps by import,** as described above.
+| Construct | Read as |
+|---|---|
+| `path("exports/<int:pk>/", view)` | `/exports/{pk}/` |
+| `re_path(r"^reports/(?P<year>\d{4})/$", view)` | `/reports/{year}/`. A pattern with anything beyond named groups and literal text is unresolved. |
+| `include("app.urls")`, `include([...])`, an imported module | The included routes, under the prefix. Nesting is followed from `ROOT_URLCONF`. |
+| A function view | Its methods, from `@require_http_methods`, `@require_GET`, `@require_POST`, `@require_safe` or `@api_view`. A function with none of these answers every method, so its methods are unresolved. |
+| `SomeView.as_view()` | The `get`, `post`, `put`, `patch` and `delete` methods the class defines, plus those of known Django and Django REST Framework base classes and base classes in the repository. `http_method_names` is applied. |
+| `router.register("invoices", InvoiceViewSet)` on a `SimpleRouter` or `DefaultRouter` | The list and detail routes for the viewset's actions, each `@action`, `lookup_field`, and `trailing_slash=False`. `DefaultRouter` also serves an API root, which is listed as a route. |
+
+**When an OpenAPI document clears the gap.** The gap clears, with no reviewer, only when all of this is
+true:
+
+1. Every route in the file, and in every URLconf it includes, was read exactly: a literal path, known
+   methods, a known place in the URL tree.
+2. Each of those routes is *matched* to an operation in an OpenAPI document (see the next section).
+3. The file holds nothing else: no functions or classes of its own.
+
+Each matched route is then a **declared operation**. The document never counts as proof: every control
+on it needs a passing bound test or an owner assumption, so a new route is still amber until it has
+evidence. A change to the route or to the view behind it marks the operation as changed.
+
+If any route is missing from the document, or cannot be read exactly, the gap stays and names the route
+and the reason.
+
+**What keeps the gap, because a route could otherwise go unseen.**
+
+- A view that does not state its methods, or is not defined in the repository.
+- A view wrapped in a call that may change its methods, such as `require_POST(view)`. Wrappers that only
+  add checks or caching (`login_required`, `csrf_exempt`, `cache_page` and similar) are followed.
+- A class or viewset with a base class tsumikai does not know.
+- `include()` of a module outside the repository (`django.contrib.auth.urls`), `admin.site.urls`, or a
+  module chosen at run time.
+- `urlpatterns` built from values not written out in the file, a star import, `i18n_patterns()`,
+  `format_suffix_patterns()`, a router whose registry is changed directly, an `@action` that adds methods
+  through `.mapping`, or a router that is not a plain `SimpleRouter` or `DefaultRouter`.
+- A URLconf whose place in the URL tree is not known: no `ROOT_URLCONF` reaches it, and it is not the
+  only root candidate.
+
+**Remaining limits.**
+
+- **Views are not analysed.** Permission classes, authentication, decorators and middleware are not
+  read. A changed `views.py` is still a gap by import, cleared by a reviewer.
+- **`DefaultRouter` format suffixes** (`/invoices.json`) are treated as the same operations as the routes
+  they repeat.
+- **Routes added outside the URLconf** are not seen: another module appending to `urlpatterns`, a
+  middleware that answers requests, or `request.urlconf`.
+- **Django Ninja** is detected and named, and a file using it is a gap. Its decorators are read as
+  routes, but the prefix the API is mounted under is not, so its routes are never matched to a document.
+- The gap follows `gate.coverage_gaps`: amber with `review`, listed without holding the change with
+  `advisory`.
 
 ### OpenAPI is reconciled, not trusted
 
-A contract can be incomplete or out of date, so tsumikai compares it with the routes it finds in code.
+A document can be incomplete or out of date, so tsumikai compares each OpenAPI document with the
+operations it finds in source code. Every operation gets one state:
 
-| In code | In the contract | Result |
+| State | Meaning | How it is assessed |
 |---|---|---|
-| Yes | Yes | Correlated. Assessed from code. |
-| Yes | No | Assessed from code. Reported as undocumented; a note is added when the change introduces it. |
-| No | Yes | *Declared-only*: every control needs a passing bound test or an owner assumption. |
+| `matched` | The operation is in both. | From code. For a Django route, as a declared operation. |
+| `source_only` | In source code, not in the document. | From code. A note is added when the change introduces it. |
+| `specification_only` | In the document, no implementation found. | *Declared-only*: every control needs a passing bound test or an owner assumption. |
+| `ambiguous` | More than one operation could be the other's counterpart. | Nothing is paired. Each side is assessed on its own. |
+| `conflicting` | Both have the path, with no HTTP method in common. | Nothing is paired. |
+| `unresolved` | There is not enough information: a route whose methods are not known, a path item kept in another file, or a declared operation in a part of the repository tsumikai cannot fully read. | Nothing is paired. |
 
-An operation missing from both is not seen. An OpenAPI document narrows the gap for an unsupported
-framework; it does not close it.
+A declaration in OpenAPI is never proof that a control is implemented. `security` in the document does
+not satisfy an authentication control. Only `matched` operations are treated as one operation.
 
-Two details of how a contract is read:
+**How two operations are judged to be the same.**
+
+| Part of the identity | Rule |
+|---|---|
+| Service | A document describes the source files under its own directory. If that directory holds no source operations (a `docs/` folder), the nearest parent that does. Operations in different scopes are never paired. Source code no document describes is `source_only`. |
+| HTTP method | Must be equal. Methods are never crossed. |
+| Effective path | Compared after router prefixes, mounts and includes are applied in code, and after the document's server base path is applied (below). A trailing slash is ignored. |
+| Path parameters | Position matters, names do not: `/exports/{id}` and `/exports/{export_id}` are the same template. They are paired only when exactly one operation on each side has that method and template. Otherwise the identical spelling is paired and the rest are `ambiguous`. |
+| API version | Part of the path: `/v1/exports` and `/v2/exports` are different operations. |
+| Deployment scope | The document's `servers` base path. Hosts and environments are not compared. |
+
+Both original identities are kept. A matched pair with different parameter names is shown with both
+spellings in the report and in the JSON decision.
+
+The same operation written in two documents of one scope (a YAML and a JSON copy) is one declaration.
+One document for a repository with two services that both serve `GET /health` cannot tell them apart:
+both are `ambiguous`. Give each service its own document in its own directory.
+
+**Where it is shown.** The pull-request report has an "API inventory" section listing every operation
+that is not a plain match. `tsumikai coverage` prints the same list, and the console prints the counts.
+The JSON decision has every operation under `contract.operations`.
+
+Two details of how a document is read:
 
 - **Server base path.** When every `servers` URL shares one path (`/b2b/v2`), or a Swagger 2 document sets
-  `basePath`, that prefix is part of each operation, so the contract matches the route in code.
+  `basePath`, that prefix is part of each operation, so the document matches the route in code.
 - **Handlers named by `operationId`.** When an `operationId` is the dotted path of a Python function in the
   repository (`api_views.users.me`, as connexion routes them), or `x-openapi-router-controller` names the
   module, the operation is tied to that function. It is then assessed from code like any other route,
   including checks made inside the handler, and is no longer declared-only.
+
+Limits: a path item that is a `$ref` to another file is not read and is reported as `unresolved`. A
+document with no operations is reported as empty. Two services in one repository that serve the same
+method and path share one model element, whatever the documents say.
 
 ## Infrastructure and pipelines
 
