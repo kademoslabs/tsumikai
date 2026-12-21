@@ -278,8 +278,10 @@ method and path share one model element, whatever the documents say.
 
 **Evidence and approvals**
 
-- **Evidence identity is the revision only.** A JUnit or SARIF file can name its commit. tsumikai cannot
-  verify which repository, workflow or job produced it.
+- **Evidence identity stops at the revision unless a manifest is supplied.** A JUnit or SARIF file can
+  name its commit. With an [evidence manifest](provenance.md) on GitHub Actions, the repository,
+  workflow, job and run that produced it are checked too. On other CI systems, and locally, a manifest
+  is reported as `unverified`.
 - **Approvals are attested, not verified.** `--reviewed-by` and `--inputs-approved-by` record what the
   pipeline says. tsumikai does not call the Git host.
 - **Assertion checks are shallow and pytest-only.** A test with no assertion earns no credit, but a test

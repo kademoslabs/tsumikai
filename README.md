@@ -337,11 +337,15 @@ The ones that matter most before you rely on a green:
 - **The data-flow graph is owner-declared.** Queues, workers and trust boundaries are not discovered from
   code. Declare components, flows and boundaries in `model.yaml` and attach invariants to the flows.
   [Details](docs/architecture.md).
-- **Evidence is tied to a revision, not to a producer.** tsumikai cannot verify which job produced a
-  JUnit or SARIF file, or that a named reviewer approved. The pipeline establishes those.
-- **Not analysed:** Django views (Django routes are read as an inventory only), gRPC and GraphQL services, Rails, Rust, Kubernetes, CloudFormation,
-  Dockerfiles, and pipeline files other than GitHub Actions. Changes to them are coverage gaps (amber),
-  not passes.
+- **Who produced the evidence is checked only when you set it up.** By default a JUnit or SARIF file is
+  tied to its revision and nothing more. With an evidence manifest on GitHub Actions, tsumikai also
+  checks the repository, workflow, job and run. On other CI systems the result is `unverified`.
+  [Details](docs/provenance.md).
+- **Approvals are recorded, not verified.** `--reviewed-by` and `--inputs-approved-by` record what the
+  pipeline says. tsumikai does not ask the Git host whether that person approved.
+- **Not analysed:** Django views (Django routes are read as an inventory only), gRPC and GraphQL
+  services, Rails, Rust, Kubernetes, CloudFormation, Dockerfiles, and pipeline files other than GitHub
+  Actions. Changes to them are coverage gaps (amber), not passes.
 - **Green means policy was met for what changed.** It does not mean no risk remains.
 
 The full list, including what has not yet been exercised:
