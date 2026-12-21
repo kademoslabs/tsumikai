@@ -71,6 +71,10 @@ customer (baskets, orders, saved cards).
 | VAmPI | Token check removed from the debug endpoint | Stopped | Stopped |
 | VAmPI | Token check removed from the profile endpoint | Stopped | Stopped |
 
+We re-ran the test on version 0.5.0, the current release. Every case gets the same answer as on 0.3.0:
+12 of 12 stopped, 8 of 8 let through, each decision under 0.7 seconds. [`results.json`](results.json)
+holds that run.
+
 The script also contains a thirteenth case, a guard removed from a whole address prefix. We added it
 together with the fix for it, so it is a regression check and is not counted above.
 
@@ -145,6 +149,8 @@ cannot follow. With it, all 7 dvws-node cases are stopped, for 16 of 16. That nu
 check like the first twelve, not a held-out result: the fix was written after seeing the misses. The
 9 of 16 above is the fair figure, and [`held-out-results.json`](held-out-results.json) keeps that run.
 The false alarm and the weak reasons on vulpy are unchanged.
+
+Version 0.5.0 gives the same answers as 0.3.1 on all 27 held-out cases.
 
 ## What it got wrong the first time
 
