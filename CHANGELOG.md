@@ -5,6 +5,30 @@ Notable changes to tsumikai, newest first. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); while the version is below 1.0, a minor
 release may change a decision or an output format, and the entry will say so.
 
+## [0.4.1] - 2026-12-21
+
+Django URL configurations are reported as what they are. One decision changes: see **Fixed**.
+
+### Changed
+
+- A changed Django URL configuration is reported as "Unsupported framework coverage", with the file,
+  the framework and the constructs found (`path()`, `re_path()`, `url()`, `include()`,
+  `i18n_patterns()`, Django REST Framework router registration). The report says what clears it.
+  Detection reads the syntax tree and imports, never the file name. See
+  [Django URL configurations](docs/supported-stacks.md#django-url-configurations).
+- The title of a gap for any framework tsumikai does not extract is now
+  "Unsupported framework coverage: <framework> in <file>" (was "Coverage gap: <file>"). Each such gap
+  in the JSON decision has a `framework` field.
+- When an OpenAPI document is present, the gap says the operations are known from the inventory only
+  and that a reviewer must confirm it matches. The document is still classed as inventory only.
+
+### Fixed
+
+- A nested URL configuration that imports nothing from Django (for example `urlpatterns` built from
+  another module) parsed cleanly and passed with no gap. It is now a gap when another URL
+  configuration includes it or `ROOT_URLCONF` names it. Such a change was green and is now amber.
+- Routers from `rest_framework_nested` and subclasses of Django REST Framework routers are recognised.
+
 ## [0.4.0] - 2026-12-21
 
 Evidence provenance. No decision changes on upgrade: the default mode only reports. Reports and the
@@ -150,6 +174,7 @@ First release on PyPI.
 - Coverage gaps: a changed file that cannot be analysed is amber, not a silent pass.
 - A composite GitHub Action (`action.yml`) and ready-to-copy CircleCI and GitHub Actions configurations.
 
+[0.4.1]: https://github.com/kademoslabs/tsumikai/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/kademoslabs/tsumikai/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/kademoslabs/tsumikai/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/kademoslabs/tsumikai/compare/v0.2.0...v0.3.0

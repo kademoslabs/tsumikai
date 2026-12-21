@@ -1219,6 +1219,132 @@ def test_django_files_are_a_visible_gap_not_a_silent_pass(pr, capsys):
     assert "UNSUPPORTED" in report.markdown(r) and "not analysed: Django" in report.console(r)
 
 
+
+# Django URL configurations (issue 8): parsing a URLconf is not the same as knowing its routes.
+
+def _django(pr, files: dict, **kw):
+    base, head = pr
+    for name, text in files.items():
+        (head / name).parent.mkdir(parents=True, exist_ok=True)
+        (head / name).write_text(text)
+    r = check(base, head, **kw)
+    return r, {g["where"]: g for g in r["coverage"]["gaps"]}
+
+
+def test_a_basic_django_url_configuration_is_named_as_one(pr):
+    r, gaps = _django(pr, {"billing/urls.py": DJANGO_URLS})
+    g = gaps["billing/urls.py"]
+    assert r["verdict"] == "amber" and g["framework"] == "Django" and g["construct"] == "url-configuration"
+    assert "URL configuration detected (path())" in g["reason"] and "route extraction is incomplete" in g["reason"]
+    assert "API inventory" in g["clears"] and "--reviewed-by" in g["clears"] and "extend framework support" in g["clears"]
+    item = next(i for i in r["gate_items"] if "billing/urls.py" in i["title"])
+    assert item["level"] == "review" and item["title"] == "Unsupported framework coverage: Django in billing/urls.py"
+    md = report.markdown(r)
+    assert "Unsupported framework coverage: Django in billing/urls.py" in md and "Supply an API inventory" in md
+    assert "Unsupported framework coverage: Django in billing/urls.py" in report.console(r)
+    cap = next(c for c in r["capabilities"] if c["component"] == "Django")
+    assert cap["state"] == "unsupported" and "URL configuration: billing/urls.py" in cap["reason"]
+
+
+def test_django_include_and_re_path_are_reported(pr):
+    _, gaps = _django(pr, {
+        "proj/urls.py": "from django.urls import include, path\n\n"
+                        "urlpatterns = [path('billing/', include('billing.urls'))]\n",
+        "legacy/urls.py": "from django.urls import re_path\nfrom . import views\n\n"
+                          "urlpatterns = [re_path(r'^exports/(?P<pk>\\d+)/$', views.export)]\n",
+        "old/urls.py": "import django.conf.urls as u\nfrom . import views\n\n"
+                       "urlpatterns = [u.url(r'^x/$', views.x)]\n"})
+    assert "(include(), path())" in gaps["proj/urls.py"]["reason"]
+    assert "(re_path())" in gaps["legacy/urls.py"]["reason"]
+    assert "(url())" in gaps["old/urls.py"]["reason"]
+
+
+def test_a_nested_url_configuration_is_found_through_include(pr):
+    """The included file imports nothing from Django, so before this it parsed and passed in silence."""
+    nested = "from .routes import api_patterns\n\nurlpatterns = list(api_patterns)\n"
+    r, gaps = _django(pr, {"billing/urls.py": nested})
+    assert r["verdict"] == "green" and not gaps                       # alone, nothing says it is Django
+    r, gaps = _django(pr, {
+        "billing/urls.py": nested,
+        "proj/urls.py": "from django.urls import include, path\nfrom billing import urls as billing_urls\n\n"
+                        "urlpatterns = [path('billing/', include('billing.urls')),\n"
+                        "               path('b2/', include((billing_urls, 'billing')))]\n"})
+    g = gaps["billing/urls.py"]
+    assert r["verdict"] == "amber" and g["framework"] == "Django"
+    assert "included by proj/urls.py" in g["reason"] and "(urlpatterns" in g["reason"]
+    # ROOT_URLCONF establishes the root the same way
+    base, head = pr
+    (head / "proj/urls.py").unlink()
+    (head / "proj/settings.py").write_text("ROOT_URLCONF = 'billing.urls'\n")
+    r = check(base, head)
+    assert "billing/urls.py" in {g["where"] for g in r["coverage"]["gaps"]}
+
+
+def test_django_rest_framework_router_registration_is_reported(pr):
+    _, gaps = _django(pr, {
+        "api/urls.py": "from rest_framework.routers import DefaultRouter\nfrom . import views\n\n"
+                       "router = DefaultRouter()\nrouter.register(r'exports', views.ExportViewSet)\n"
+                       "urlpatterns = router.urls\n",
+        "api/nested.py": "from rest_framework_nested import routers\nfrom . import views\n\n"
+                         "class Mine(routers.NestedSimpleRouter):\n    pass\n\n"
+                         "r = Mine()\nr.register('items', views.ItemViewSet)\n"})
+    g = gaps["api/urls.py"]
+    assert g["framework"] == "Django REST Framework"
+    assert "Django REST Framework router registration" in g["reason"]
+    assert "Django REST Framework router registration" in gaps["api/nested.py"]["reason"]   # no urlpatterns needed
+
+
+def test_an_unrelated_urlpatterns_variable_is_not_django(pr):
+    r, gaps = _django(pr, {
+        "tools/urls.py": "import re\n\nurlpatterns = [re.compile(r'https?://\\S+')]\n\n"
+                         "def path(x):\n    return x\n\ndef include(x):\n    return x\n\n"
+                         "class Registry:\n    def register(self, *a):\n        pass\n\n"
+                         "router = Registry()\nrouter.register('a', 1)\nlinks = [path('a'), include('b')]\n"})
+    assert r["verdict"] == "green" and not gaps
+    assert not any("Django" in c["component"] for c in r["capabilities"])
+    assert "Django" not in report.markdown(r)
+
+
+def test_django_with_an_openapi_document_keeps_the_gap_and_the_inventory_class(pr):
+    base, head = pr
+    spec = "openapi: 3.0.0\npaths:\n  /billing/exports/{pk}:\n    get: {operationId: export}\n"
+    for d in (base, head):
+        (d / "openapi.yaml").write_text(spec)
+    r, gaps = _django(pr, {"billing/urls.py": DJANGO_URLS})
+    g = gaps["billing/urls.py"]
+    assert r["verdict"] == "amber"                                   # an inventory narrows the gap, it does not close it
+    assert "API inventory (openapi.yaml)" in g["reason"] and "cannot confirm that it matches" in g["reason"]
+    assert "confirms the API inventory still matches" in g["clears"]
+    assert next(c for c in r["capabilities"] if c["component"] == "OpenAPI contract")["state"] == "inventory_only"
+    assert "route:GET /billing/exports/{pk}" in r["contract"]["unimplemented"]     # declared, not credited as code
+    assert check(base, head, reviewed_by="@acme/appsec")["verdict"] == "green"
+
+
+def test_changed_django_routes_follow_the_coverage_policy(pr):
+    base, head = pr
+    for d in (base, head):
+        (d / "billing").mkdir()
+        (d / "billing/urls.py").write_text(DJANGO_URLS)
+    changed = DJANGO_URLS.replace("]\n", ", path('exports/<int:pk>/delete/', views.delete)]\n")
+    (head / "billing/urls.py").write_text(changed)
+    r = check(base, head)                                            # no API inventory supplied
+    assert r["verdict"] == "amber" and [g["where"] for g in r["coverage"]["gaps"]] == ["billing/urls.py"]
+    for d in (base, head):
+        pol = d / ".tsumikai/policy.yaml"
+        pol.write_text(pol.read_text().replace("coverage_gaps: review", "coverage_gaps: advisory"))
+    r = check(base, head)
+    assert r["verdict"] == "green" and [g["where"] for g in r["coverage"]["gaps"]] == ["billing/urls.py"]
+    assert "billing/urls.py" in report.markdown(r)                   # advisory still shows the gap
+
+
+def test_fastapi_and_flask_extraction_is_unchanged_by_django_detection(pr):
+    r, gaps = _django(pr, {
+        "web/app.py": "from flask import Flask\n\napp = Flask(__name__)\nurlpatterns = []\n\n"
+                      "@app.route('/ping')\ndef ping():\n    return 'ok'\n"})
+    assert not gaps and "route:GET /ping" in {m["id"] for m in r["model_diff"]}
+    assert {c["component"]: c["state"] for c in r["capabilities"]}["fastapi routes"] == "supported"
+
+
 def test_unsupported_frameworks_in_pattern_languages_are_flagged(tmp_path):
     (tmp_path / "server.ts").write_text("import { ApolloServer } from '@apollo/server';\nnew ApolloServer({});\n")
     (tmp_path / "svc.go").write_text('package main\nimport "google.golang.org/grpc"\nfunc main() { grpc.NewServer() }\n')

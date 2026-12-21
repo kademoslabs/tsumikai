@@ -77,6 +77,10 @@ each need their own evidence for the same control.
 
 | Scenario | Expected | Test |
 |---|---|---|
+| A change edits a Django URL configuration: `path()`, `re_path()`, `include()`, a nested URLconf, a Django REST Framework router | Amber "Unsupported framework coverage", file and framework named, with what clears it | `test_a_basic_django_url_configuration_is_named_as_one`, `test_django_include_and_re_path_are_reported`, `test_a_nested_url_configuration_is_found_through_include`, `test_django_rest_framework_router_registration_is_reported` |
+| A Django route changes with no API inventory; and with `coverage_gaps: advisory` | Amber; with `advisory`, green with the gap listed | `test_changed_django_routes_follow_the_coverage_policy` |
+| A Django URL configuration changes and an OpenAPI document is supplied | Still amber until reviewed; the document stays inventory only | `test_django_with_an_openapi_document_keeps_the_gap_and_the_inventory_class` |
+| Ordinary Python has a variable named `urlpatterns` | No Django warning | `test_an_unrelated_urlpatterns_variable_is_not_django`, `test_fastapi_and_flask_extraction_is_unchanged_by_django_detection` |
 | A change adds or edits files of a framework tsumikai does not extract (Django, gRPC, GraphQL…) | Amber, framework named; stays listed as unsupported on later runs | `test_django_files_are_a_visible_gap_not_a_silent_pass`, `test_unsupported_frameworks_in_pattern_languages_are_flagged` |
 | OpenAPI and code disagree | Reported both ways; contract-only operations need proof | `test_openapi_is_reconciled_with_code_not_trusted` |
 | Many findings share one root cause | One summary line; every item kept | `test_many_findings_with_one_root_cause_are_one_line` |

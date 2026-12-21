@@ -6,6 +6,7 @@ import ast
 import hashlib
 import re
 
+from . import detect
 from .evidence import norm_target
 
 HTTP = {"get", "post", "put", "patch", "delete", "head", "options"}
@@ -124,7 +125,7 @@ def extract(path: str, src: str) -> dict:
                     "digest": _sha(ast.dump(fn) + prefix + ",".join(sorted(rdeps))),
                 })
     return {"routes": routes, "defs": defs, "funcs": funcs, "imports": imports, "includes": includes,
-            "bindings": bindings}
+            "bindings": bindings, "urlconf": detect.urlconf(tree)}
 
 
 def _asserts(fn) -> int:

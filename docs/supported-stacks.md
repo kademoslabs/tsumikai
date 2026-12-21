@@ -50,6 +50,48 @@ models and migrations. Scope out what the owners agree carries no endpoints, for
 `scope.ignore: ["**/migrations/**"]`. A framework not on this list, in a language tsumikai reads, still
 yields no routes and no gap: check `tsumikai coverage` when onboarding.
 
+### Django URL configurations
+
+A Django URL configuration (URLconf) is where a service declares its routes. tsumikai does not extract
+them, so a changed URLconf is reported by name:
+
+```
+🟡 Unsupported framework coverage: Django in billing/urls.py
+     why:    Django URL configuration detected (path(), include()), but route extraction is incomplete:
+             the routes it declares, and the views and permissions behind them, are not modelled
+     clears: Supply an API inventory (an OpenAPI document) so the operations are modelled, and obtain a
+             coverage review ... or extend framework support.
+```
+
+A file is treated as a URLconf when one of these is true. The file name is never used.
+
+| Signal | Example |
+|---|---|
+| It calls a Django routing function it imported | `path()`, `re_path()`, `url()`, `include()`, `i18n_patterns()` from `django.urls` or `django.conf.urls` |
+| It registers on a Django REST Framework router | `router = DefaultRouter()` then `router.register(...)`, including router subclasses and `rest_framework_nested` |
+| It assigns `urlpatterns` and imports Django or Django REST Framework | `urlpatterns = router.urls` |
+| It assigns `urlpatterns` and an established URLconf names it | `include("billing.urls")` in another URLconf, or `ROOT_URLCONF = "billing.urls"` |
+
+The last row matters for a nested URLconf that builds its list from another module and imports nothing
+from Django. On its own such a file is ordinary Python. Once a URLconf includes it, it is a gap too.
+
+A Python file that only happens to have a variable called `urlpatterns`, or its own functions called
+`path` or `include`, gets no Django warning.
+
+What the gap does and does not mean:
+
+- **It follows `gate.coverage_gaps`.** With `review` the change is amber. With `advisory` the gap is
+  listed and does not hold the change.
+- **An OpenAPI document narrows it and does not clear it.** The operations in the document are modelled
+  as *inventory only*. tsumikai cannot confirm the document matches the URLconf, so a reviewer still
+  confirms it (`--reviewed-by`).
+- **Routes are not extracted.** Paths, views, permission classes, decorators and middleware are not
+  read. A route added in a URLconf and missing from the OpenAPI document is not modelled.
+- **Routes built at run time are not seen.** A URLconf that is neither recognisable on its own nor named
+  by `include("…")` or `ROOT_URLCONF` with a literal string is not detected. A module passed to
+  `include()` as a variable is followed only when it is a plain import.
+- **Other Django files are still gaps by import,** as described above.
+
 ### OpenAPI is reconciled, not trusted
 
 A contract can be incomplete or out of date, so tsumikai compares it with the routes it finds in code.

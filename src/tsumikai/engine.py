@@ -71,6 +71,7 @@ class Analysis:
     bindings: list = field(default_factory=list)
     notes: list = field(default_factory=list)
     unsupported: dict = field(default_factory=dict)   # path -> frameworks used whose routing is not extracted
+    urlconfs: dict = field(default_factory=dict)      # path -> Django URL configuration: constructs, included_by
     path_guards: dict = field(default_factory=dict)   # path -> guards applied to a URL prefix (Express use)
     contract: dict = field(default_factory=dict)      # OpenAPI vs code: correlated / undocumented / unimplemented
 
@@ -178,6 +179,50 @@ def _link_python(pyfiles: dict, notes: list) -> list:
     return out
 
 
+def _link_urlconfs(pyfiles: dict) -> dict:
+    """Django URL configurations in the repository: path -> {constructs, included_by}.
+
+    A file is one when it shows so itself (see detect.urlconf), or when it assigns `urlpatterns` and a
+    file already established names it: include() from another URL configuration, or ROOT_URLCONF."""
+    def module(name: str):
+        stem = name.replace(".", "/")
+        hits = [f for f in pyfiles if f in (stem + ".py", stem + "/__init__.py")] or [
+            f for f in pyfiles if f.endswith(("/" + stem + ".py", "/" + stem + "/__init__.py"))]
+        return hits[0] if len(hits) == 1 else None
+
+    def target(cur: str, inc: dict):
+        if "module" in inc:
+            return module(inc["module"])
+        head, _, rest = inc["name"].partition(".")
+        imp = pyfiles[cur]["imports"].get(head)
+        if not imp:
+            return None
+        mod, orig, level = imp
+        name = ".".join(x for x in (mod, orig, rest) if x)
+        if not level:
+            return module(name)
+        base = cur.split("/")[:-1]
+        base = base[:len(base) - (level - 1)] if level > 1 else base
+        stem = "/".join(base + name.split("."))
+        return next((f for f in (stem + ".py", stem + "/__init__.py") if f in pyfiles), None)
+
+    info = {p: d["urlconf"] for p, d in pyfiles.items() if d.get("urlconf")}
+    out = {p: {"constructs": u["constructs"], "included_by": None} for p, u in info.items() if u["confirmed"]}
+    queue = [(p, {"module": m}) for p, u in info.items() for m in u["root"]]
+    queue += [(p, inc) for p in out for inc in info[p]["includes"]]
+    while queue:
+        cur, inc = queue.pop()
+        t = target(cur, inc)
+        if not t or t == cur or t not in info or not info[t]["urlpatterns"]:
+            continue
+        if t in out:
+            out[t]["included_by"] = out[t]["included_by"] or cur
+            continue
+        out[t] = {"constructs": info[t]["constructs"], "included_by": cur}
+        queue += [(t, i) for i in info[t]["includes"]]
+    return out
+
+
 def _link_js(jsfiles: dict, routes: list) -> list:
     """Follow each Express-style handler, and the guards registered with it, into the files that define
     them (three calls deep), so a control applied inside a handler is seen and a change to a handler in
@@ -268,6 +313,10 @@ def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, pla
             pyfiles[hits[0]] = {**pyfiles[hits[0]], "routes": pyfiles[hits[0]]["routes"] + [linked]}
     # code first: a route found only in an API contract is kept, but marked declared-only
     code = _link_python(pyfiles, a.notes) + _link_js(jsfiles, routes)
+    a.urlconfs = _link_urlconfs(pyfiles)
+    for p in a.urlconfs:                      # one named only by another file has no Django import of its own
+        if not set(a.unsupported.get(p) or []) & {"Django", "Django REST Framework"}:
+            a.unsupported[p] = sorted(set(a.unsupported.get(p) or []) | {"Django"})
     for path, r in code + contract:
         eid = f"route:{r['method']} {r['path']}"
         a.elements.setdefault(eid, Element(eid, "route", eid[6:], path, r["line"], r["digest"], r))
@@ -702,9 +751,29 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
         if p in H.parse_errors:
             gaps.append({"where": p, "reason": f"could not be parsed ({H.parse_errors[p]})",
                          "clears": "Fix the file so it parses."})
+        elif p in H.urlconfs:
+            u, fw = H.urlconfs[p], ", ".join(H.unsupported[p])
+            seen = ", ".join(u["constructs"]) or "urlpatterns"
+            by = f", included by {u['included_by']}" if u["included_by"] else ""
+            inventory = sorted({el.file for el in H.elements.values()
+                                if el.kind == "route" and el.props.get("framework") == "openapi"})
+            if inventory:
+                reason = (f"Django URL configuration detected ({seen}{by}), but route extraction is incomplete. "
+                          f"Operations are known only from the API inventory ({', '.join(inventory)}), and "
+                          "tsumikai cannot confirm that it matches these routes")
+                clears = ("A designated reviewer confirms the API inventory still matches this URL "
+                          "configuration and the pipeline passes --reviewed-by; or extend framework support.")
+            else:
+                reason = (f"Django URL configuration detected ({seen}{by}), but route extraction is incomplete: "
+                          "the routes it declares, and the views and permissions behind them, are not modelled")
+                clears = ("Supply an API inventory (an OpenAPI document) so the operations are modelled, and "
+                          "obtain a coverage review: a designated reviewer looks at the change and the pipeline "
+                          "passes --reviewed-by; or extend framework support.")
+            gaps.append({"where": p, "framework": fw, "construct": "url-configuration", "reason": reason,
+                         "clears": clears})
         elif p in H.unsupported:
             fw = ", ".join(H.unsupported[p])
-            gaps.append({"where": p, "reason": f"uses {fw}, which tsumikai does not extract: the file "
+            gaps.append({"where": p, "framework": fw, "reason": f"uses {fw}, which tsumikai does not extract: the file "
                          "was read without error, but the endpoints it defines or serves are not modelled",
                          "clears": "Describe the API with an OpenAPI document so its operations are modelled; "
                          "or a designated reviewer looks at the change and the pipeline passes --reviewed-by; or "
@@ -993,7 +1062,9 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
     for g in gaps:
         g["reviewed_by"] = reviewed_by if "parsed" not in g["reason"] and "--tf-plan" not in g["clears"] else None
         if cfg.policy["gate"]["coverage_gaps"] == "review" and not g["reviewed_by"]:
-            gate_items.append({"level": "review", "fingerprint": "", "title": f"Coverage gap: {g['where']}",
+            title = (f"Unsupported framework coverage: {g['framework']} in {g['where']}" if g.get("framework")
+                     else f"Coverage gap: {g['where']}")
+            gate_items.append({"level": "review", "fingerprint": "", "title": title,
                                "reason": g["reason"], "clears": g["clears"]})
 
     # A control can be removed without any modelled route changing, when the route it protects is served
@@ -1067,8 +1138,11 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
         for n in names:
             fw_files.setdefault(n, []).append(p)
     for n, ps in sorted(fw_files.items()):
+        urls = [p for p in ps if p in H.urlconfs] if n == "Django" else []
         caps.append({"component": n, "state": "unsupported",
-                     "reason": f"used by {len(ps)} file(s) (e.g. {ps[0]}); its endpoints are not extracted"})
+                     "reason": f"used by {len(ps)} file(s) (e.g. {ps[0]}); its endpoints are not extracted"
+                               + (f". URL configuration: {', '.join(urls[:4])}" + ("…" if len(urls) > 4 else "")
+                                  if urls else "")})
     tfs = [el for el in H.elements.values() if el.kind == "tf"]
     if tfs:
         unk = sum(1 for eid, _ in H.unknowns if eid.startswith("tf:"))

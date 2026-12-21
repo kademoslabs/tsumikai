@@ -233,7 +233,7 @@ Written by `--json FILE` or `--format json`. `schema_version` is `2`.
 | `contract` | When an OpenAPI document is present: `correlated`, `undocumented` and `unimplemented` operations. |
 | `model_diff[]` | Elements added, changed, removed or in scope, with their facts and evidence states. |
 | `stride` | Per element, each STRIDE category: applicable or not, and why. |
-| `coverage` | Changed files by class (`analysed`, `no-impact`, `ignored`, `delegated`, `gate-config`) and `gaps`. |
+| `coverage` | Changed files by class (`analysed`, `no-impact`, `ignored`, `delegated`, `gate-config`) and `gaps[]`: `where`, `reason`, `clears`, `reviewed_by`, and for a framework tsumikai does not extract, `framework`. A Django URL configuration also has `construct: url-configuration`. |
 | `bindings[]` | Each bound test: `control`, `target`, `test`, `where`, `outcome`, `added_in_this_change`. |
 | `threats[]` | Every threat with status, confidence, change, disposition, evidence, exception and remediation. |
 | `exception_problems[]` | Exceptions that were not applied, and why. |
