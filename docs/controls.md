@@ -33,7 +33,7 @@ template, and the residual risk the control does not cover.
 | Level | Evidence | Enough for |
 |---|---|---|
 | **Declared** | An owner-confirmed assumption in the model, within its review date. | Non-mandatory controls enforced outside the repository. |
-| **Observed** | A marker the model lists under `conventions`, on the handler or in a function it reaches. | Non-mandatory controls. |
+| **Observed** | A marker the model lists under `conventions`, on the handler or in a function it reaches. Or an [inline check](model.md#inline-checks) the model lists, at the start of a Python handler. | Non-mandatory controls. |
 | **Behaviourally verified** | A passing test bound to the control and the element, in this revision's JUnit results. | Everything. Required for the controls in policy `mandatory_controls` and for invariants. |
 
 The mandatory list defaults to `CTL-TENANT-ISOLATION`, `CTL-AUTHZ` and `CTL-DATA-EXPOSURE`. A route

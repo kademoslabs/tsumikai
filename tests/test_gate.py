@@ -2082,3 +2082,103 @@ def test_public_route_without_approver_is_held_and_says_why(pr, entry, capsys):
     assert any(f == "routes.public[0]" and "GET /health" in msg and "approved_by" in msg for _, f, msg in warnings)
     assert main(["validate", "--repo", str(head), "--today", "2026-12-11"]) == 0
     assert "routes.public[0]" in capsys.readouterr().out
+
+
+# --------------------------------------------------------- inline checks
+
+FLASK_APP = '''from flask import Flask, abort, g, redirect
+
+app = Flask(__name__)
+
+
+@app.route("/notes", methods=["POST"])
+def create_note():
+    """Create a note."""
+    if 'username' not in g.session:
+        return redirect("/login")
+    return save(g.session["username"])
+'''
+CHECK = "    if 'username' not in g.session:\n        return redirect(\"/login\")\n"
+CHECK_MODEL = ('version: 1\nservice: {name: notes, owners: ["@o"], exposure: internet}\n'
+               'conventions:\n  authentication: {checks: ["\'username\' not in g.session"]}\n')
+
+
+def _notes(tmp_path, base_src, head_src, model=CHECK_MODEL):
+    for name, src in (("base", base_src), ("head", head_src)):
+        d = tmp_path / name
+        (d / ".tsumikai").mkdir(parents=True)
+        (d / ".tsumikai/model.yaml").write_text(model)
+        (d / "app.py").write_text(src)
+    return check(tmp_path / "base", tmp_path / "head", junit=None)
+
+
+def _authn(r):
+    return [t for t in r["threats"] if t["rule_id"] == "TM-S-AUTHN" and t["element_id"] == "route:POST /notes"]
+
+
+def test_inline_check_counts_as_the_control(tmp_path):
+    r = _notes(tmp_path, FLASK_APP, FLASK_APP.replace("return save(", "audit()\n    return save("))
+    assert r["verdict"] == "green"
+    t, = _authn(r)
+    assert t["status"] == "implemented"
+    assert any("starts with `if 'username' not in g.session:`" in e["detail"] for e in t["evidence"])
+
+
+def test_removing_the_inline_check_is_a_new_threat(tmp_path):
+    r = _notes(tmp_path, FLASK_APP, FLASK_APP.replace(CHECK, ""))
+    assert r["verdict"] == "amber"
+    t, = _authn(r)
+    assert t["change"] == "new" and any("lost it in this change" in e["detail"] for e in t["evidence"])
+    item = next(g for g in r["gate_items"] if g["element"] == "route:POST /notes" and g["rule"] == "TM-S-AUTHN")
+    assert "as the first statement of the handler" in item["clears"]
+
+
+@pytest.mark.parametrize("body", [
+    # the work runs before the check
+    "    save(g.session)\n" + CHECK,
+    # the branch can fall through
+    "    if 'username' not in g.session:\n        log()\n",
+    # the check has an else branch, so it is not an early exit
+    "    if 'username' not in g.session:\n        return redirect('/login')\n    else:\n        pass\n",
+    # the check is inside another block
+    "    if flag:\n" + CHECK.replace("    ", "        "),
+    # another condition
+    "    if 'user' not in g.session:\n        return redirect('/login')\n",
+    # another way out of the handler runs before the check
+    "    if debug():\n        return dump()\n" + CHECK,
+    # only mentioned in a comment
+    "    # if 'username' not in g.session: return\n",
+])
+def test_inline_check_in_the_wrong_place_earns_nothing(tmp_path, body):
+    src = FLASK_APP.replace(CHECK, body)
+    r = _notes(tmp_path, src, src)
+    assert _authn(r)[0]["status"] == "not_evidenced"
+
+
+@pytest.mark.parametrize("body", [
+    '    if "username" not in g.session:\n        abort(401)\n',
+    "    if ('username' not in g.session):\n        raise Unauthorized()\n",
+    "    if 'username' not in g.session:\n        if api:\n            abort(401)\n        else:\n"
+    "            return redirect('/login')\n",
+])
+def test_inline_check_forms_that_count(tmp_path, body):
+    src = FLASK_APP.replace(CHECK, body)
+    assert _authn(_notes(tmp_path, src, src))[0]["status"] == "implemented"
+
+
+def test_inline_check_that_is_not_python_is_an_error(tmp_path):
+    (tmp_path / ".tsumikai").mkdir()
+    (tmp_path / ".tsumikai/model.yaml").write_text(CHECK_MODEL.replace("\'username\' not in g.session", "if not:"))
+    errors, _ = validate.check(engine.load_config(DirTree(str(tmp_path)), None, TODAY, None))
+    assert [f for _, f, _ in errors] == ["conventions.authentication.checks[0]"]
+
+
+def test_inline_checks_of_two_controls_in_a_row(tmp_path):
+    model = CHECK_MODEL + '  authorization: {checks: ["not g.session.get(\'admin\')"]}\n'
+    src = FLASK_APP.replace('"/notes"', '"/admin/notes"').replace(
+        CHECK, CHECK + "    if not g.session.get('admin'):\n        abort(403)\n")
+    r = _notes(tmp_path, src, src, model)
+    seen = {t["control_id"]: [e["detail"] for e in t["evidence"] if e["state"] == "observed"]
+            for t in r["threats"] if t["element_id"] == "route:POST /admin/notes"}
+    assert "if 'username' not in g.session:" in seen["CTL-AUTHN"][0]
+    assert "if not g.session.get('admin'):" in seen["CTL-AUTHZ"][0]     # mandatory: still needs its test

@@ -53,6 +53,43 @@ def _calls(node) -> set:
     return {dotted(c.func) for c in ast.walk(node) if isinstance(c, ast.Call)} - {""}
 
 
+_EXITS = {"abort", "flask.abort"}
+
+
+def _leaves(body: list) -> bool:
+    """True when this block always leaves the function: it ends in return, raise or abort()."""
+    last = body[-1]
+    if isinstance(last, (ast.Return, ast.Raise)):
+        return True
+    if isinstance(last, ast.Expr) and isinstance(last.value, ast.Call):
+        return dotted(last.value.func) in _EXITS
+    return isinstance(last, ast.If) and bool(last.orelse) and _leaves(last.body) and _leaves(last.orelse)
+
+
+def checks(fn) -> list:
+    """Inline checks a handler opens with: the tests of the `if` statements at the very start of the
+    function whose branch always leaves it. Nothing else runs before them, so a check placed after
+    the work, inside another block, or in a branch that can fall through is not listed. The caller
+    decides which of them count: see rules._inline_hit."""
+    body = fn.body
+    if body and isinstance(body[0], ast.Expr) and _str(body[0].value) is not None:
+        body = body[1:]                                # docstring
+    out = []
+    for stmt in body:
+        if not (isinstance(stmt, ast.If) and not stmt.orelse and _leaves(stmt.body)):
+            break
+        out.append(ast.unparse(stmt.test))
+    return out
+
+
+def check_text(expr) -> str | None:
+    """A check from the model in the form `checks` reports it, or None when it is not a Python expression."""
+    try:
+        return ast.unparse(ast.parse(str(expr).strip(), mode="eval").body)
+    except (SyntaxError, ValueError):
+        return None
+
+
 def extract(path: str, src: str) -> dict:
     """Raises SyntaxError when the file can't be parsed: the caller records that as a coverage gap."""
     tree = ast.parse(src)
@@ -76,7 +113,7 @@ def extract(path: str, src: str) -> dict:
             defs[node.name] = _sha(ast.dump(node))
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             funcs[node.name] = {"calls": sorted(_calls(node)), "depends": sorted(_deps(node)),
-                                "digest": defs[node.name]}
+                                "checks": checks(node), "digest": defs[node.name]}
         if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
                 and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)):
             ctor = dotted(node.value.func).split(".")[-1]
@@ -124,7 +161,7 @@ def extract(path: str, src: str) -> dict:
                     "params": params, "typed_body": typed_body, "router": owner,
                     "decorators": sorted({dotted(d) for d in fn.decorator_list if d is not dec} - {""}),
                     "depends": sorted(_deps(fn.args) | _deps(_kw(dec, "dependencies")) | rdeps),
-                    "calls": sorted(calls),
+                    "calls": sorted(calls), "checks": checks(fn),
                     "digest": _sha(ast.dump(fn) + prefix + ",".join(sorted(rdeps))),
                 })
     return {"routes": routes, "defs": defs, "funcs": funcs, "imports": imports, "includes": includes,

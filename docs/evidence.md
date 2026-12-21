@@ -24,7 +24,7 @@ model, *inferred*, or *unknown*.
 | Order | Evidence | Status |
 |---|---|---|
 | 1 | **A passing bound test.** Required for mandatory controls and invariants. | `verified` |
-| 2 | **A marker observed in code** that the model lists under `conventions`: a decorator, middleware, annotation or call on the handler, or in a function it reaches. | `implemented` (or `unverified` for a mandatory control) |
+| 2 | **A marker observed in code** that the model lists under `conventions`: a decorator, middleware, annotation or call on the handler, or in a function it reaches. Or an [inline check](model.md#inline-checks) at the start of a Python handler. | `implemented` (or `unverified` for a mandatory control) |
 | 3 | **An owner-confirmed assumption** in the model, within its `review_by` date, for a control enforced elsewhere. | `implemented` |
 | — | None of the above. | `not_evidenced`, or `convention_breach` when the convention is strict |
 

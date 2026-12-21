@@ -148,7 +148,6 @@ What the numbers hide:
 cannot follow. With it, all 7 dvws-node cases are stopped, for 16 of 16. That number is a regression
 check like the first twelve, not a held-out result: the fix was written after seeing the misses. The
 9 of 16 above is the fair figure, and [`held-out-results.json`](held-out-results.json) keeps that run.
-The weak reasons on vulpy are unchanged.
 
 **The false alarm was our mistake, and tsumikai did not point it out.** We listed the public pages as
 plain addresses. tsumikai only accepts a public page when the description names who approved it, so it
@@ -156,6 +155,13 @@ ignored our list, and it gave no warning. Version 0.5.1 warns about every such e
 write it. The decision rule is the same. With the approver added to our descriptions, the text change
 is let through, for 9 of 9, and the 16 flawed changes are still stopped. Like the 16 of 16, this is a
 check made after seeing the result, not a held-out result. The 8 of 9 above is the fair figure.
+
+**The weak reasons on vulpy are fixed in version 0.5.1.** The description can now name a check written
+inline, such as `if 'username' not in g.session:`. With that one line added to our vulpy description,
+the three changes are stopped because the session check was removed, not only because the function
+changed. We added one harmless case to test the other side: an edit to the same kind of function that
+keeps its check. Before the fix it was held; now it is let through, for 10 of 10. This too is a check
+made after seeing the result.
 
 ## What it got wrong the first time
 
