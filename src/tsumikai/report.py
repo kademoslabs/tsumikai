@@ -219,6 +219,35 @@ def explain(t: dict, r: dict) -> str:
     return "\n".join(o)
 
 
+RECON = {"matched": "matched", "source_only": "source only", "specification_only": "specification only",
+         "ambiguous": "ambiguous", "conflicting": "conflicting", "unresolved": "unresolved"}
+
+
+def _recon_summary(c: dict) -> str:
+    return ", ".join(f"{n} {RECON[s]}" for s, n in c["summary"].items() if n) or "no operations"
+
+
+def _recon_side(side, key: str) -> str:
+    return f"{side['method']} {side['path']} ({side[key]})" if side else "—"
+
+
+def reconciliation_lines(r: dict) -> list:
+    """Plain-text lines for the API inventory reconciliation: every operation that is not a plain match."""
+    c = r.get("contract")
+    if not c or "operations" not in c:
+        return []
+    o = [f"API inventory (source code and OpenAPI compared): {_recon_summary(c)}"]
+    o += [f"  document {d['path']}: {d['operations']} operation(s), describes {d['scope']}"
+          + ("" if d["state"] == "read" else f" [{d['state']}]") for d in c["documents"]]
+    for x in c["operations"]:
+        if x["state"] == "matched" and not x["normalised"]:
+            continue
+        o.append(f"  {RECON[x['state']]:18} source: {_recon_side(x['source'], 'file')}   "
+                 f"specification: {_recon_side(x['specification'], 'document')}"
+                 + (f"   {x['reason']}" if x["reason"] else ""))
+    return o
+
+
 def coverage(r: dict) -> str:
     cov, o = r["coverage"], [f"{r['service']} @ {r['revision']}" + (f" vs {r['base']}" if r["base"] else " (full review)")]
     o += ["", "Files" + (" changed" if r["base"] else "") + ": " + ", ".join(
@@ -232,9 +261,7 @@ def coverage(r: dict) -> str:
     o += [f"  {CAP[c['state']]:15} {c['component']}: {c['reason']}" for c in r.get("capabilities") or []] or ["  nothing recognised"]
     c = r.get("contract")
     if c:
-        for label, key in (("declared in OpenAPI, no implementation found", "unimplemented"),
-                           ("in code, not declared in OpenAPI", "undocumented")):
-            o += [f"  {label}: {e[6:]}" for e in c[key]]
+        o += [""] + reconciliation_lines(r)
     by_el: dict = {}
     for t in r["threats"]:
         by_el.setdefault(t["element_id"], []).append(t)
@@ -355,6 +382,24 @@ def markdown(r: dict) -> str:
               "| Component | Coverage | Detail |", "|---|---|---|"]
         o += [f"| {_cell(c['component'])} | {CAP[c['state']]} | {_cell(c['reason'])} |" for c in caps]
         o += ["", "</details>", ""]
+    c = r.get("contract")
+    if c and "operations" in c:
+        rows = [x for x in c["operations"] if x["state"] != "matched" or x["normalised"]]
+        o += ["", "<details" + (" open" if c["summary"]["ambiguous"] or c["summary"]["conflicting"] else "")
+              + f"><summary>API inventory: source code and OpenAPI compared ({_recon_summary(c)})</summary>", "",
+              "Documents: " + "; ".join(f"`{d['path']}` ({d['operations']} operation(s), describes `{d['scope']}`"
+                                        + ("" if d["state"] == "read" else f", {d['state']}") + ")"
+                                        for d in c["documents"]), ""]
+        if rows:
+            o += ["| Result | In source | In specification | Detail |", "|---|---|---|---|"]
+            o += [f"| {RECON[x['state']]} | {_cell(_recon_side(x['source'], 'file'))} "
+                  f"| {_cell(_recon_side(x['specification'], 'document'))} | {_cell(x['reason'])} |" for x in rows[:40]]
+            if len(rows) > 40:
+                o += ["", f"…and {len(rows) - 40} more. The JSON decision lists every operation."]
+        else:
+            o.append("Every operation is in both, with the same method and path.")
+        o += ["", "A declaration in OpenAPI is never proof that a control is implemented. Only *matched* "
+              "operations are treated as one operation.", "", "</details>", ""]
     if cov["delegated"]:
         o.append(f"Dependency manifests ({', '.join(cov['delegated'])}) are left to your SCA tool, not judged here.")
     if r["ctm"]["tm_update_needed"]:
@@ -512,6 +557,8 @@ def console(r: dict) -> str:
                  f"{len(a['unmapped_files'])} changed file(s) with no component")
     if provenance_shown(r):
         o += ["  " + line for line in provenance_lines(r)]
+    if (r.get("contract") or {}).get("operations") is not None:
+        o.append(f"  api inventory: {_recon_summary(r['contract'])}")
     weak = [c for c in r.get("capabilities") or [] if c["state"] in ("unsupported", "unknown")]
     for c in weak[:4]:
         o.append(f"  not analysed: {c['component']}: {c['reason']}")

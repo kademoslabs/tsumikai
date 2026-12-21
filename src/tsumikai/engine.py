@@ -12,7 +12,8 @@ from string import Template
 
 import yaml
 
-from . import architecture, compose, detect, extract_iac, extract_lex, extract_python, provenance, rules
+from . import (architecture, compose, detect, extract_django, extract_iac, extract_lex, extract_python, provenance,
+               reconcile, rules)
 from .config import DIR, Config, _route_match
 from .evidence import Junit, comment_bindings, is_test
 from .model import STATUS_RANK, Element, Evidence, Threat, fingerprint, sev_rank
@@ -71,8 +72,10 @@ class Analysis:
     bindings: list = field(default_factory=list)
     notes: list = field(default_factory=list)
     unsupported: dict = field(default_factory=dict)   # path -> frameworks used whose routing is not extracted
+    urlconfs: dict = field(default_factory=dict)      # path -> Django URL configuration: constructs, included_by
+    django: dict = field(default_factory=dict)        # the Django route inventory: files, routes, unresolved
     path_guards: dict = field(default_factory=dict)   # path -> guards applied to a URL prefix (Express use)
-    contract: dict = field(default_factory=dict)      # OpenAPI vs code: correlated / undocumented / unimplemented
+    contract: dict = field(default_factory=dict)      # OpenAPI vs code: the reconciliation (see reconcile.py)
 
 
 def _extract(kind: str, path: str, text: str):
@@ -208,7 +211,7 @@ def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, pla
     """Question 1 (extract the elements) and question 2 (apply the rules) for one snapshot."""
     a = Analysis()
     resources = extract_iac.plan_resources(*plan) if plan else []
-    pyfiles, jsfiles, routes, contract = {}, {}, [], []
+    pyfiles, jsfiles, routes, contract, documents = {}, {}, [], [], []
     for path, bid in sorted(tree.files().items()):
         if cfg.ignored(path):
             continue
@@ -247,6 +250,7 @@ def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, pla
                     a.defs.setdefault(name, []).append(fn["digest"])
         elif kind == "openapi":
             contract += [(path, r) for r in data["routes"]]
+            documents.append({"path": path, "operations": len(data["routes"]), "unread": data.get("unread") or []})
         elif kind == "tf":
             resources += data
         else:
@@ -268,15 +272,89 @@ def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, pla
             pyfiles[hits[0]] = {**pyfiles[hits[0]], "routes": pyfiles[hits[0]]["routes"] + [linked]}
     # code first: a route found only in an API contract is kept, but marked declared-only
     code = _link_python(pyfiles, a.notes) + _link_js(jsfiles, routes)
-    for path, r in code + contract:
+    inv = extract_django.inventory(pyfiles)
+    a.urlconfs = inv["urlconfs"]
+    for p in a.urlconfs:                      # one named only by another file has no Django import of its own
+        if not set(a.unsupported.get(p) or []) & {"Django", "Django REST Framework"}:
+            a.unsupported[p] = sorted(set(a.unsupported.get(p) or []) | {"Django"})
+    for path, r in code:
         eid = f"route:{r['method']} {r['path']}"
         a.elements.setdefault(eid, Element(eid, "route", eid[6:], path, r["line"], r["digest"], r))
-    if contract:
+    state_of: dict = {}
+    if documents:
         # An API contract can be incomplete or out of date, so it is reconciled with the code, not trusted.
-        in_code = {f"route:{r['method']} {r['path']}" for _, r in code}
-        declared = {f"route:{r['method']} {r['path']}" for _, r in contract}
-        a.contract = {"correlated": sorted(in_code & declared), "undocumented": sorted(in_code - declared),
-                      "unimplemented": sorted(declared - in_code)}
+        django_ok = all(f["complete"] for f in inv["files"].values())
+
+        def incomplete(scope: str) -> str:
+            bad = sorted(p for p in set(a.unsupported) | set(a.parse_errors)
+                         if (scope == "" or p.startswith(scope + "/")) and not (
+                             django_ok and set(a.unsupported.get(p) or ["?"]) <= {"Django", "Django REST Framework"}))
+            if not bad:
+                return ""
+            what = ", ".join(a.unsupported.get(bad[0]) or ["a file that could not be parsed"])
+            return f"{bad[0]}" + (f" and {len(bad) - 1} other file(s)" if len(bad) > 1 else "") + f" ({what}) not extracted"
+
+        source = [{"method": r["method"], "path": r["path"], "file": p, "line": r["line"], "framework": r["framework"],
+                   "resolved": r["framework"] != "django-ninja",
+                   "reason": "Django Ninja: the prefix this API is mounted under is not read"} for p, r in code]
+        source += [{"method": o["method"], "path": o["path"], "file": o["file"], "line": o["line"],
+                    "framework": "django", "resolved": o["resolved"], "reason": o["reason"]} for o in inv["ops"]]
+        spec = [{"method": r["method"], "path": r["path"], "document": p, "operation_id": r["handler"]}
+                for p, r in contract]
+        spec += [{"method": "ANY", "path": u, "document": d["path"], "operation_id": None, "resolved": False,
+                  "reason": "the path item is a $ref to another file, which is not read"}
+                 for d in documents for u in d["unread"]]
+        rec = reconcile.reconcile(source, spec, documents, incomplete)
+        fate, dj = {}, {(o["file"], o["line"], o["method"], o["path"]): o for o in inv["ops"]}
+        correlated, undocumented, unimplemented = set(), set(), set()
+        for o in rec["operations"]:
+            s, d = o["source"], o["specification"]
+            if s:
+                state_of[(s["file"], s["line"], s["method"], s["path"])] = o["state"]
+            if d:
+                for doc in [d["document"]] + d["also_in"]:
+                    fate[(doc, d["method"], d["path"])] = o
+            if o["state"] == "matched":
+                correlated.add(f"route:{d['method']} {d['path']}" if s["framework"] == "django"
+                               else f"route:{s['method']} {s['path']}")
+            elif s:
+                undocumented.add(f"route:{s['method']} {s['path']}")
+            elif d["method"] != "ANY":
+                unimplemented.add(f"route:{d['method']} {d['path']}")
+        for path, r in contract:
+            eid = f"route:{r['method']} {r['path']}"
+            o = fate.get((path, r["method"], r["path"]))
+            if o and o["state"] == "matched":
+                s = o["source"]
+                if s["framework"] != "django":
+                    continue        # the same operation as a route found in code: assessed there, from code
+                op = dj[(s["file"], s["line"], s["method"], s["path"])]
+                # Declared here and routed by Django. The view is not analysed, so it stays a declared
+                # operation; its digest follows the route and the view, so a change to either shows.
+                r = {**r, "digest": hashlib.sha256((r["digest"] + op["digest"]).encode()).hexdigest()[:16],
+                     "source": {"file": op["file"], "line": op["line"], "view": op["view"]}}
+            a.elements.setdefault(eid, Element(eid, "route", eid[6:], path, r["line"], r["digest"], r))
+        a.contract = {"correlated": sorted(correlated), "undocumented": sorted(undocumented),
+                      "unimplemented": sorted(unimplemented), **rec}
+    if inv["urlconfs"]:
+        files = {}
+        for f, info in inv["files"].items():
+            below, todo = {f}, [f]
+            while todo:
+                for c in inv["files"].get(todo.pop(), {}).get("children", ()):
+                    if c not in below:
+                        below.add(c)
+                        todo.append(c)
+            mine = [o for o in inv["ops"] if f in o["chain"]]
+            unmatched = sorted({f"{o['method']} {o['path'] or '(path not known)'} is "
+                                + (state_of.get((o["file"], o["line"], o["method"], o["path"])) or "unresolved").replace("_", " ")
+                                for o in mine if o["resolved"]
+                                and state_of.get((o["file"], o["line"], o["method"], o["path"])) != "matched"})
+            reasons = [r for x in sorted(below) for r in inv["files"].get(x, {}).get("reasons", [])]
+            files[f] = {"routes": len(mine), "reasons": reasons, "unmatched": unmatched,
+                        "clearable": bool(documents) and not reasons and not unmatched}
+        a.django = {"files": files, "routes": len(inv["ops"]),
+                    "unresolved": sum(1 for o in inv["ops"] if not o["resolved"])}
     for r in resources:
         eid = f"tf:{r['address']}"
         a.elements[eid] = Element(eid, "tf", r["address"], r["file"], r["line"], r["digest"],
@@ -702,9 +780,45 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
         if p in H.parse_errors:
             gaps.append({"where": p, "reason": f"could not be parsed ({H.parse_errors[p]})",
                          "clears": "Fix the file so it parses."})
+        elif p in H.urlconfs and (H.django["files"].get(p) or {}).get("clearable"):
+            # Every route this file declares was read exactly and is declared in the API inventory, so each
+            # is modelled as a declared operation: nothing here is left unseen.
+            docs = ", ".join(d["path"] for d in H.contract["documents"])
+            coverage["analysed"].append(p)
+            notes.append(f"{p}: all {H.django['files'][p]['routes']} Django route(s) are matched to the API "
+                         f"inventory ({docs}) and assessed as declared operations: each control needs a passing "
+                         "bound test or an owner assumption. The views themselves are not analysed.")
+        elif p in H.urlconfs:
+            u, fw, dj = H.urlconfs[p], ", ".join(H.unsupported[p]), H.django["files"].get(p) or {}
+            docs = ", ".join(x["path"] for x in (H.contract or {}).get("documents", []))
+            if u["possible"]:
+                lead = (f"assigns `urlpatterns` and may be a Django URL configuration: {u['possible']} includes "
+                        "a module chosen at run time, so route extraction is incomplete")
+            else:
+                seen = ", ".join(u["constructs"]) or "urlpatterns"
+                by = f", included by {u['included_by']}" if u["included_by"] else ""
+                lead = f"Django URL configuration detected ({seen}{by}), but route extraction is incomplete"
+            why = (dj.get("reasons") or [])[:3] + (dj.get("unmatched") or [])[:4]
+            more = len(dj.get("reasons") or []) + len(dj.get("unmatched") or []) - len(why)
+            if docs:
+                reason = (f"{lead}. The API inventory ({docs}) does not account for every route here: "
+                          + "; ".join(why) + (f"; and {more} more" if more > 0 else ""))
+                clears = ("Declare the missing operations in the OpenAPI document and write each route so it can "
+                          "be read (literal paths, views that state their HTTP methods); or a designated reviewer "
+                          "confirms the change and the pipeline passes --reviewed-by; or extend framework support.")
+            else:
+                unread = (dj.get("reasons") or [])[:3]
+                reason = (f"{lead}: {dj.get('routes', 0)} route(s) were read as an inventory, and the views and "
+                          "permissions behind them are not modelled"
+                          + (". Not readable: " + "; ".join(unread) if unread else ""))
+                clears = ("Supply an API inventory (an OpenAPI document) that declares these routes, so each is "
+                          "modelled and needs evidence; or obtain a coverage review: a designated reviewer looks "
+                          "at the change and the pipeline passes --reviewed-by; or extend framework support.")
+            gaps.append({"where": p, "framework": fw, "construct": "url-configuration", "reason": reason,
+                         "clears": clears})
         elif p in H.unsupported:
             fw = ", ".join(H.unsupported[p])
-            gaps.append({"where": p, "reason": f"uses {fw}, which tsumikai does not extract: the file "
+            gaps.append({"where": p, "framework": fw, "reason": f"uses {fw}, which tsumikai does not extract: the file "
                          "was read without error, but the endpoints it defines or serves are not modelled",
                          "clears": "Describe the API with an OpenAPI document so its operations are modelled; "
                          "or a designated reviewer looks at the change and the pipeline passes --reviewed-by; or "
@@ -993,7 +1107,9 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
     for g in gaps:
         g["reviewed_by"] = reviewed_by if "parsed" not in g["reason"] and "--tf-plan" not in g["clears"] else None
         if cfg.policy["gate"]["coverage_gaps"] == "review" and not g["reviewed_by"]:
-            gate_items.append({"level": "review", "fingerprint": "", "title": f"Coverage gap: {g['where']}",
+            title = (f"Unsupported framework coverage: {g['framework']} in {g['where']}" if g.get("framework")
+                     else f"Coverage gap: {g['where']}")
+            gate_items.append({"level": "review", "fingerprint": "", "title": title,
                                "reason": g["reason"], "clears": g["clears"]})
 
     # A control can be removed without any modelled route changing, when the route it protects is served
@@ -1062,13 +1178,22 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
                      "reason": f"{len(c['correlated'])} operation(s) matched to code, {len(c['unimplemented'])} "
                                f"declared with no implementation found, {len(c['undocumented'])} in code but "
                                "not declared"})
+    if H.django:
+        d = H.django
+        caps.append({"component": "Django URL inventory", "state": "inventory_only",
+                     "reason": f"{d['routes']} route(s) read from {len(d['files'])} URL configuration(s), "
+                               f"{d['unresolved']} not fully readable; views, permissions and middleware are "
+                               "not analysed"})
     fw_files: dict = {}
     for p, names in H.unsupported.items():
         for n in names:
             fw_files.setdefault(n, []).append(p)
     for n, ps in sorted(fw_files.items()):
+        urls = [p for p in ps if p in H.urlconfs] if n == "Django" else []
         caps.append({"component": n, "state": "unsupported",
-                     "reason": f"used by {len(ps)} file(s) (e.g. {ps[0]}); its endpoints are not extracted"})
+                     "reason": f"used by {len(ps)} file(s) (e.g. {ps[0]}); its endpoints are not extracted"
+                               + (f". URL configuration: {', '.join(urls[:4])}" + ("…" if len(urls) > 4 else "")
+                                  if urls else "")})
     tfs = [el for el in H.elements.values() if el.kind == "tf"]
     if tfs:
         unk = sum(1 for eid, _ in H.unknowns if eid.startswith("tf:"))
@@ -1095,6 +1220,11 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
         caps.append({"component": "scope.ignore", "state": "excluded",
                      "reason": f"{n} file(s) under {len(ignore)} owner-declared pattern(s)"})
 
+    for d in (H.contract or {}).get("documents", []):
+        if d["state"] != "read":
+            notes.append(f"{d['path']} " + ("declares no operations, so it adds nothing to the API inventory."
+                                            if d["state"] == "empty" else
+                                            "keeps some path items in other files, which are not read."))
     if H.contract and H.contract["undocumented"]:
         new_undoc = [e[6:] for e in H.contract["undocumented"] if diff.get(e) == "added"]
         if new_undoc:

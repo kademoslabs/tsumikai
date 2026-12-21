@@ -14,7 +14,8 @@ _GO = r'"(?:%s)(?:/[^"]*)?"'
 
 UNSUPPORTED = {
     ".py": [(n, re.compile(_PY % p, re.M)) for n, p in (
-        ("Django", r"django"), ("Django REST Framework", r"rest_framework"), ("aiohttp", r"aiohttp"),
+        ("Django", r"django"), ("Django REST Framework", r"rest_framework"),
+        ("Django Ninja", r"ninja|ninja_extra"), ("aiohttp", r"aiohttp"),
         ("Tornado", r"tornado"), ("Sanic", r"sanic"), ("Falcon", r"falcon"), ("Bottle", r"bottle"),
         ("Pyramid", r"pyramid"), ("Litestar", r"litestar"), ("Starlette routing", r"starlette\.routing"),
         ("gRPC", r"grpc"), ("GraphQL", r"graphene|strawberry|ariadne"))],
@@ -42,3 +43,4 @@ UNSUPPORTED[".kt"] = UNSUPPORTED[".java"] + [("Ktor", re.compile(r"^\s*import\s+
 def unsupported(path: str, text: str) -> list:
     """Names of frameworks used by this file whose entry points tsumikai does not extract."""
     return sorted({name for name, rx in UNSUPPORTED.get(os.path.splitext(path)[1].lower(), []) if rx.search(text)})
+

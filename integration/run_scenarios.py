@@ -181,7 +181,8 @@ def unsupported_construct(c: Case) -> None:
     (c.head / "billing/urls.py").write_text((FIXTURES / "django_urls.py").read_text())
     (c.head / "billing/views.py").write_text((FIXTURES / "django_views.py").read_text())
     c.expected_verdict, c.expected_exit = "amber", 2
-    c.expected_report = ("🟡 AMBER", "UNSUPPORTED", "Django", "billing/views.py")
+    c.expected_report = ("🟡 AMBER", "UNSUPPORTED", "Django", "billing/views.py",
+                         "Unsupported framework coverage: Django in billing/urls.py")
 
 
 def docs_only(c: Case) -> None:

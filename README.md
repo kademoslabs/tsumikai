@@ -117,6 +117,9 @@ Things to know:
 - **Parsed is not the same as understood.** A file that uses a framework tsumikai does not extract
   (Django, gRPC, GraphQL and others) is reported as a coverage gap, and the report lists what it could
   and could not analyse in the repository.
+- **An OpenAPI document is compared with the code, not trusted.** Each operation is reported as matched,
+  source only, specification only, ambiguous, conflicting or unresolved. A declaration is never proof
+  that a control is implemented.
 
 More: [Reading and clearing a decision](docs/decisions.md).
 
@@ -336,7 +339,7 @@ The ones that matter most before you rely on a green:
   [Details](docs/architecture.md).
 - **Evidence is tied to a revision, not to a producer.** tsumikai cannot verify which job produced a
   JUnit or SARIF file, or that a named reviewer approved. The pipeline establishes those.
-- **Not analysed:** Django, gRPC and GraphQL services, Rails, Rust, Kubernetes, CloudFormation,
+- **Not analysed:** Django views (Django routes are read as an inventory only), gRPC and GraphQL services, Rails, Rust, Kubernetes, CloudFormation,
   Dockerfiles, and pipeline files other than GitHub Actions. Changes to them are coverage gaps (amber),
   not passes.
 - **Green means policy was met for what changed.** It does not mean no risk remains.
