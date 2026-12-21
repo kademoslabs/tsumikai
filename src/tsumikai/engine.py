@@ -267,7 +267,7 @@ def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, pla
             f = pyfiles[hits[0]]["funcs"][fn]
             linked = {**{k: v for k, v in r.items() if k != "declared_only"}, "handler": fn, "router": "",
                       "framework": "openapi-handler", "depends": sorted(set(r["depends"]) | set(f["depends"])),
-                      "calls": list(f["calls"]),
+                      "calls": list(f["calls"]), "checks": list(f.get("checks") or []),
                       "digest": hashlib.sha256((r["digest"] + f["digest"]).encode()).hexdigest()[:16]}
             pyfiles[hits[0]] = {**pyfiles[hits[0]], "routes": pyfiles[hits[0]]["routes"] + [linked]}
     # code first: a route found only in an API contract is kept, but marked declared-only
@@ -605,8 +605,9 @@ def _remediation(t: Threat, el: Element | None, elements: dict, cfg: Config) -> 
     if el is not None and el.kind == "route":
         p, conv = el.props, cfg.conv(c["convention"])
         marker = conv["markers"][0] if conv["markers"] else None
+        inline = f"if {conv['checks'][0]}:" if conv["checks"] and p.get("checks") is not None else None
         route = f"{p['method']} {p['path']}"
-        subs = {"marker": marker or f"<your_{c['convention']}_check>", "method": p["method"],
+        subs = {"marker": marker or inline or f"<your_{c['convention']}_check>", "method": p["method"],
                 "method_lower": p["method"].lower(), "path": p["path"], "handler": p["handler"], "route": route}
         template = (c.get("snippets") or {}).get(p["framework"])
         if conv["example"]:
@@ -630,7 +631,7 @@ def _remediation(t: Threat, el: Element | None, elements: dict, cfg: Config) -> 
                          f"<your test, in this repository's test framework, asserting: {c['acceptance'][-1]}>")
             r["test_lang"] = ""
             binding = f"the comment `tsumikai: verifies {t.control_id} on {route}` directly above it"
-        if not marker:
+        if not marker and not inline:
             r["note"] = (f"No `{c['convention']}` convention is declared in {DIR}/model.yaml. Declare the "
                          "repository's real decorator, middleware or annotation there so the control is recognised.")
         if t.status == "failed":
@@ -639,7 +640,8 @@ def _remediation(t: Threat, el: Element | None, elements: dict, cfg: Config) -> 
         elif t.control_id in cfg.mandatory or p.get("declared_only"):
             r["clears"] = f"A test bound with {binding} passes in the JUnit evidence for this revision."
         else:
-            r["clears"] = (f"`{subs['marker']}` on the handler, or a passing test bound with {binding}, or an "
+            where = "on the handler" if marker else "as the first statement of the handler, leaving the function"
+            r["clears"] = (f"`{subs['marker']}` {where}, or a passing test bound with {binding}, or an "
                            f"owner-confirmed assumption for {t.control_id} in {DIR}/model.yaml on the base branch.")
             if t.rule_id == "TM-S-AUTHN" and cfg.public_route(p["method"], p["path"]):
                 r["note"] = (f"{DIR}/model.yaml lists this route under routes.public without `approved_by`, so "

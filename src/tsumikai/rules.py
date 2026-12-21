@@ -62,6 +62,18 @@ def _marker_hit(names: set, markers: list) -> str | None:
     return None
 
 
+def _inline_hit(cfg, opening: list, wanted: list) -> str | None:
+    """The handler's opening check that is one of `wanted`. Only checks the model declares may come
+    before it: any other early exit is a way out of the handler that runs before the check."""
+    declared = {k for name in cfg.model.get("conventions") or {} for k in cfg.conv(name)["checks"]}
+    for k in opening:
+        if k in wanted:
+            return k
+        if k not in declared:
+            return None
+    return None
+
+
 NO_CREDIT = {
     "errored": "errored before it could judge the control (fixture or setup failure)",
     "ambiguous": "matched testcases in more than one class or file; add junit=CLASSNAME::NAME to the binding",
@@ -100,16 +112,19 @@ def control_state(ctx: Ctx, control: str, el: Element, extra_hit: str | None = N
 
     names = set(p["decorators"]) | set(p["depends"]) | set(p["calls"])
     hit = _marker_hit(names, conv["markers"]) or extra_hit
+    inline = _inline_hit(cfg, p.get("checks") or [], conv["checks"])
     assumption, lapsed = cfg.assumption(control, p["method"], p["path"])
     if hit and p.get("declared_only"):
         ev.append(Evidence("inferred", f"`{hit}` is declared for this operation in the API contract; the "
                            "implementation was not analysed, so this needs a passing bound test or an "
                            "owner-confirmed assumption", loc))
         return "unverified", "unresolved", ev
-    if hit:
+    if hit or inline:
         via = (p.get("via") or {}).get(hit)
         ev.append(Evidence("observed", f"`{hit}` on handler `{p['handler']}`"
-                           + (f", reached through `{via}()`" if via else ""), loc))
+                           + (f", reached through `{via}()`" if via else ""), loc) if hit else
+                  Evidence("observed", f"handler `{p['handler']}` starts with `if {inline}:` and that branch "
+                           "always leaves the function", loc))
         if control in cfg.mandatory:
             ev.append(Evidence("missing", "mandatory control: needs a passing bound test for this revision "
                                + ("(the bound test earned no credit)" if bound else "(none bound)")))
@@ -124,9 +139,10 @@ def control_state(ctx: Ctx, control: str, el: Element, extra_hit: str | None = N
         ev.append(Evidence("expired", f"assumption `{lapsed.get('id', '?')}` (confirmed by "
                            f"{lapsed['confirmed_by']}) was due for review on {lapsed.get('review_by')} and no "
                            "longer counts; its owner must re-confirm it", ".tsumikai/model.yaml"))
-    if conv["markers"]:
+    if conv["markers"] or conv["checks"]:
+        known = conv["markers"] + [f"if {k}:" for k in conv["checks"]]
         ev.append(Evidence("missing", f"none of the {cdef['convention']} markers "
-                           f"({', '.join(conv['markers'])}) on handler `{p['handler']}`", loc))
+                           f"({', '.join(known)}) on handler `{p['handler']}`", loc))
     else:
         ev.append(Evidence("unknown", f"no `{cdef['convention']}` convention declared in .tsumikai/model.yaml, "
                            "so the control cannot be recognised in code", loc))

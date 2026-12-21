@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from .extract_python import check_text
 from .model import SENSITIVITY, SEVERITIES
 
 DATA = Path(__file__).parent / "data"
@@ -121,7 +122,8 @@ class Config:
 
     def conv(self, name: str) -> dict:
         c = (self.model.get("conventions") or {}).get(name) or {}
-        return {"markers": c.get("markers") or [], "strict": bool(c.get("strict")), "example": c.get("example")}
+        return {"markers": c.get("markers") or [], "strict": bool(c.get("strict")), "example": c.get("example"),
+                "checks": [t for t in map(check_text, c.get("checks") or []) if t]}
 
     def _best_asset(self, hits: list) -> dict | None:
         if not hits:

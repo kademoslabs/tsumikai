@@ -30,6 +30,8 @@ routes:
 # How THIS codebase implements each control. Decorators, FastAPI dependencies or functions called in the handler.
 # strict: true means "this marker is our required convention". A handler without it is a convention breach
 # (red by default, see gate.convention_breach in policy.yaml) unless a passing bound test verifies the control.
+# No named function, and each Python handler starts with the check itself? List the condition instead:
+#   authentication: {checks: ["'username' not in g.session"]}
 conventions:
   authentication:   {markers: [], strict: false}   # e.g. [get_current_user, login_required]
   authorization:    {markers: []}                  # e.g. [require_role, require_permission]

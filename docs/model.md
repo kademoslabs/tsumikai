@@ -50,7 +50,7 @@ Record the following with the team. The example describes the exports service in
 | Asset and boundary | `assets[]`: `sensitivity`, `tenant_scoped`, `routes`, `resources` | Reports contain private customer data. Tenant membership and export permission determine access. |
 | Privileged and public routes | `routes.privileged`, `routes.expensive`, `routes.public[]` | `/admin/*` is privileged. `GET /health` is public, approved by AppSec with a reason. |
 | Records that belong to one user | `routes.owned` | `/orders/*` serves one customer's orders. Each listed route needs a test showing another user is refused; a change to its handler is held until that test passes. |
-| How controls look in this codebase | `conventions.<name>.markers` | Authentication is `get_current_user` or `require_role`. |
+| How controls look in this codebase | `conventions.<name>.markers`, `checks` | Authentication is `get_current_user` or `require_role`. Or each handler starts with `if 'username' not in g.session:`. |
 | External control | `assumptions[]` | The gateway authenticates requests. Record the scope, who confirmed it and the next review date. |
 | Business invariant | `invariants[]` | An export belongs to one tenant throughout creation, processing and download. |
 | Coverage limits | `scope.ignore` | Paths the owners assert are out of scope, each with a reason in the review. |
@@ -207,6 +207,43 @@ because another implementation may enforce it.
 
 - A passing bound test verifies the control, strict or not.
 - Without one, the breach is red by default. Set `convention_breach: review` in policy to make it amber.
+
+## Inline checks
+
+Some code has no named function for a control. Each handler starts with the check itself:
+
+```python
+@app.route("/notes", methods=["POST"])
+def create_note():
+    if 'username' not in g.session:
+        return redirect("/login")
+    ...
+```
+
+List the condition under `checks`, written as it is in the code:
+
+```yaml
+conventions:
+  authentication:
+    checks: ["'username' not in g.session"]
+```
+
+A handler that opens with that `if` now has the control, the same as one that carries a marker. If a
+change removes the check, the report says the control was lost.
+
+The rule is narrow on purpose:
+
+- Python handlers only (FastAPI, Flask, and handlers named by an OpenAPI `operationId`).
+- The `if` must be the first statement of the handler, after a docstring. Only other declared checks
+  may come before it.
+- Its branch must always leave the function: it ends in `return`, `raise` or `abort()`, and the `if`
+  has no `else`.
+- The condition must match what you listed. Quotes and extra brackets do not matter. A different
+  condition, such as `not g.user`, needs its own entry.
+- Only the handler itself is read, not the functions it calls. Use a marker for a check kept in a
+  helper.
+
+A check anywhere else earns nothing, and the route is reported as before.
 
 ## Roles
 

@@ -7,7 +7,17 @@ release may change a decision or an output format, and the entry will say so.
 
 ## [0.5.1] - 2026-12-21
 
-A route listed as public without an approver is now reported. No decision changes.
+Inline checks in Python handlers can be declared, and a route listed as public without an approver is
+now reported. Decisions change only for a model that declares `checks`.
+
+### Added
+
+- **Inline checks.** Some code checks the login with a line at the top of each handler, such as
+  `if 'username' not in g.session: return redirect('/login')`, with no named function to recognise.
+  List the condition under `conventions.<name>.checks` and it counts like a marker. Removing the
+  check is then reported as a control that was lost, and an edit that keeps it is let through. Python
+  handlers only. The check must open the handler and its branch must always leave the function. See
+  [Inline checks](docs/model.md#inline-checks).
 
 ### Fixed
 

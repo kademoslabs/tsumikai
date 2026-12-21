@@ -16,6 +16,9 @@ which tsumikai does not count as approved, so it still expected a login check on
 run's one false alarm. The lists below now name an approver (see `public` in change_based.py). The
 reported run, with the models as first written, is kept in held-out-results.json.
 
+Two more changes followed, with tsumikai 0.5.1: the vulpy model names its inline session check
+(`checks`), and case PC4 was added to show that an edit which keeps that check is let through.
+
 Usage:  held_out.py [WORK_DIR]
 Needs:  git, and `tsumikai` on PATH. Nothing from the applications is executed.
 """
@@ -69,7 +72,7 @@ routes:
   owned: ["/user/chpasswd", "/mfa*"]
 """ + public("GET /", "/user/login", "/user/create", "/hello*", "/csp*", "POST /api/key",
              "GET /posts*", "GET /api/post/*") + """conventions:
-  authentication: {markers: [authenticate]}
+  authentication: {markers: [authenticate], checks: ["'username' not in g.session"]}
 scope:
   ignore: ["good/**", "utils/**"]
 """,
@@ -158,6 +161,11 @@ cb.CASES = [
      [], [("bad/db_init.py", "import os\nimport sqlite3\n", "import os\nimport sqlite3\n\nBENCHMARK_NOOP = 1\n")]),
     ("vulpy", "PC3", C, "Public handler body edited", "",
      [], [("bad/mod_hello.py", "    return 'hello :)'", "    return 'hello there :)'")]),
+    # Added after the run, to check that an edit which keeps the session check is let through.
+    ("vulpy", "PC4", C, "Post handler edited, session check kept", "",
+     [], [("bad/mod_posts.py", "        username = g.session['username']\n        text = request.form.get('text')",
+           "        username = g.session['username']\n        benchmark_noop = 1\n"
+           "        text = request.form.get('text')")]),
     # ---- harmless, but held on purpose: the handler of an owned route changed and no test proves ownership ----
     ("dvna", "DH1", H, "User edit page handler edited (no ownership test exists)", "/useredit",
      [], [("core/appHandler.js", "module.exports.userEdit = function (req, res) {\n",

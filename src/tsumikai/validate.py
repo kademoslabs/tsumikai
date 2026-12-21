@@ -11,6 +11,7 @@ import yaml
 
 from . import architecture, compose
 from .config import DATA, DIR, Config, to_date
+from .extract_python import check_text
 from .model import SENSITIVITY, SEVERITIES
 
 MODEL_KEYS = {"version", "service", "assets", "routes", "conventions", "assumptions", "invariants", "scope",
@@ -73,6 +74,11 @@ def check(cfg: Config) -> tuple[list, list]:
                          'Write it as {route: "...", approved_by: "...", reason: "..."}'))
     for k in sorted(set(m.get("conventions") or {}) - conventions):
         err.append((M, f"conventions.{k}", f"unknown convention; known: {', '.join(sorted(conventions))}"))
+    for k, c in sorted((m.get("conventions") or {}).items()):
+        for i, expr in enumerate((c or {}).get("checks") or []):
+            if check_text(expr) is None:
+                err.append((M, f"conventions.{k}.checks[{i}]", f"`{expr}` is not a Python expression. Write the "
+                            "condition of the `if` that starts the handler, such as \"'user' not in session\""))
     for i, a in enumerate(m.get("assumptions") or []):
         f = f"assumptions[{i}]"
         if a.get("control") not in controls:
