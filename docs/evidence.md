@@ -106,6 +106,8 @@ The [CI runbook](ci.md#bind-junit-to-the-revision) shows how to add the property
 which commit the results claim to be for. It does not authenticate who produced the file, so keep test
 execution and the gate in one job you control.
 
+To check who produced a file as well, see [Evidence provenance](provenance.md).
+
 ## Scanner findings
 
 `--findings scan.sarif` reads findings from any scanner that emits SARIF.
@@ -145,7 +147,8 @@ The file is a JSON list:
   bound tests are for.
 - A test that asserts the wrong thing still passes. The assertion check only catches tests that cannot
   fail at all, and only in pytest.
-- Evidence identity stops at the revision. Repository, workflow and job identity are the pipeline's to
-  establish.
+- Without an [evidence manifest](provenance.md), evidence identity stops at the revision. With one, and
+  on GitHub Actions, the repository, workflow, job and run are checked too. Either way, where a result
+  came from says nothing about whether the test is a good one.
 
 **Next:** [Control cookbook](controls.md) · [Reference](reference.md)

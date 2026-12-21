@@ -224,8 +224,11 @@ See [GitHub code owners](https://docs.github.com/en/repositories/managing-your-r
 Keep the JSON decision as a restricted artefact and publish the markdown summary. Never publish plan
 JSON.
 
-What tsumikai does not verify: which repository, workflow or job produced an evidence file. It checks
-the revision only.
+By default tsumikai checks the revision an evidence file names, and reports that its origin is
+unverified. To accept results only from the workflow and job you approved, add an evidence manifest and
+set `evidence.provenance.mode: require`: see [Evidence provenance](provenance.md). GitHub Actions is
+the provider that can confirm a manifest in this release; on other systems the state stays
+`unverified`, so keep `mode: report` there.
 
 ### Bind JUnit to the revision
 

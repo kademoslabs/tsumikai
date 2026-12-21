@@ -12,7 +12,7 @@ from string import Template
 
 import yaml
 
-from . import architecture, compose, detect, extract_iac, extract_lex, extract_python, rules
+from . import architecture, compose, detect, extract_iac, extract_lex, extract_python, provenance, rules
 from .config import DIR, Config, _route_match
 from .evidence import Junit, comment_bindings, is_test
 from .model import STATUS_RANK, Element, Evidence, Threat, fingerprint, sev_rank
@@ -380,10 +380,52 @@ def _load_config(head, base, today: dt.date, environment: str | None, inputs_app
     return cfg
 
 
-def _sarif(path: str, head_sha: str, changed: set, cfg: Config, notes: list) -> list:
+def _provenance(cfg: Config, head_sha: str, junit_paths, sarif_paths, manifest_paths, provider, now,
+                changed: set | None, notes: list) -> dict:
+    """Where each evidence file came from. Under `mode: require` only verified evidence is used; a
+    provider that cannot be asked is a run error, never a colour."""
+    exp = provenance.Expected.from_policy(cfg.policy, head_sha, cfg.environment, changed,
+                                          getattr(provider, "repository", None))
+    if exp.mode == "off":
+        return {"mode": "off", "provider": None, "evidence": [], "manifests": []}
+    files = [(p, "junit") for p in junit_paths or []] + [(p, "sarif") for p in sarif_paths or []]
+    if now is None:
+        now = (dt.datetime.now(dt.timezone.utc) if cfg.today == dt.date.today()
+               else dt.datetime.combine(cfg.today, dt.time(12), dt.timezone.utc))
+    try:
+        try:
+            section = provenance.assess(files, manifest_paths, exp, provider, now)
+        except provenance.ProviderError as e:
+            if exp.mode == "require":
+                raise RunError(f"evidence provenance could not be checked: {e} Policy requires verified "
+                               "evidence (evidence.provenance.mode: require), so there is no decision.") from e
+            notes.append(f"Evidence provenance could not be checked with the CI provider ({e}); evidence is "
+                         "reported as unverified.")
+            section = provenance.assess(files, manifest_paths, exp, None, now)
+            section["provider"] = None
+    except OSError as e:
+        raise RunError(f"evidence manifest could not be read ({e}). A missing input cannot be treated as "
+                       "absent.") from e
+    for m in section["manifests"]:
+        if m["state"] in ("unsupported", "ambiguous"):
+            notes.append(f"Evidence manifest {m['path']}: {m['reason']}.")
+    for r in section["evidence"]:
+        if exp.mode == "require" and r["state"] != "verified":
+            what = "is not used" if r["kind"] == "junit" or r["state"] != "unverified" else \
+                "cannot block without triage"
+            notes.append(f"Evidence file {r['file']} {what}: provenance is `{r['state']}` ({r['reason']}). "
+                         "Policy requires verified evidence (evidence.provenance.mode: require).")
+        elif r["state"] not in ("verified", "unverified"):
+            notes.append(f"Evidence file {r['file']} has provenance `{r['state']}` ({r['reason']}). Policy "
+                         "reports provenance without enforcing it (evidence.provenance.mode: report).")
+    return section
+
+
+def _sarif(path: str, head_sha: str, changed: set, cfg: Config, notes: list, can_block: bool = True) -> list:
     """External scanner findings. A revision match establishes WHICH code was scanned. It does not
     establish that a finding is true: findings are reports that need triage (amber), unless policy
-    lists the tool/rule under external_findings.trusted, in which case they may block."""
+    lists the tool/rule under external_findings.trusted, in which case they may block. Provenance is a
+    separate question: a scan whose origin is not verified under `require` can never block."""
     out = []
     trusted = cfg.policy["external_findings"]["trusted"]
     sha = (head_sha or "").split("+")[0]
@@ -410,7 +452,7 @@ def _sarif(path: str, head_sha: str, changed: set, cfg: Config, notes: list) -> 
                 sev = {"error": "high", "warning": "medium"}.get(res.get("level", "warning"), "low")
             rule = res.get("ruleId", "finding")
             rid, eid = f"EXT-{tool}-{rule}", f"file:{uri}"
-            is_trusted = bool(rev) and any(fnmatch(f"{tool}/{rule}", g) for g in trusted)
+            is_trusted = can_block and bool(rev) and any(fnmatch(f"{tool}/{rule}", g) for g in trusted)
             msg = ((res.get("message") or {}).get("text") or "").strip()
             ev = [Evidence("external", f"{tool} reported {rule}"
                            + (f" when scanning revision {rev[:12]}" if rev else " (scanned revision unknown)"),
@@ -576,7 +618,10 @@ def _decide(t: Threat, cfg: Config) -> tuple[str, str]:
         return "advisory", "untriaged scanner finding below the review threshold"
     reopened = " (existing gap, reopened because this change touches the flow)" if t.change == "reopened" else ""
     if mandatory:
-        return "review", "mandatory control lacks passing evidence for this revision" + reopened
+        withheld = getattr(cfg, "evidence_withheld", 0)
+        return "review", ("mandatory control lacks passing evidence for this revision" + reopened
+                          + (f" ({withheld} evidence file(s) were not used: their provenance is not verified)"
+                             if withheld else ""))
     if sev >= sev_rank(gate["review_at"]):
         return "review", f"no evidence of the control for a {t.severity} threat" + reopened
     return "advisory", f"no evidence of the control; {t.severity} is below the review threshold"
@@ -584,10 +629,17 @@ def _decide(t: Threat, cfg: Config) -> tuple[str, str]:
 
 def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None = None,
         plan_path: str | None = None, base_plan_path: str | None = None, sarif_paths: list | None = None,
-        hypotheses_path: str | None = None, reviewed_by: str | None = None) -> dict:
+        hypotheses_path: str | None = None, reviewed_by: str | None = None,
+        manifest_paths: list | None = None, provider=None, now: dt.datetime | None = None) -> dict:
     notes, gate_items, cache = [], [], {}
     cfg.reviewed_by = reviewed_by
-    junit = Junit(junit_paths, head_sha, cfg.policy["evidence"]["require_revision"], notes) if junit_paths else None
+    hf, bf = head.files(), (base.files() if base is not None else {})
+    changed = sorted(p for p in set(hf) | set(bf) if hf.get(p) != bf.get(p))
+    prov = _provenance(cfg, head_sha, junit_paths, sarif_paths, manifest_paths, provider, now,
+                       set(changed) if base is not None else None, notes)
+    counted = [p for p in junit_paths or [] if provenance.credited(prov, p)]
+    cfg.evidence_withheld = len(junit_paths or []) - len(counted)
+    junit = Junit(counted, head_sha, cfg.policy["evidence"]["require_revision"], notes) if junit_paths else None
     def supplied(path, what, parse=None):
         """An input the pipeline said it would supply. If it cannot be read, findings could be lost."""
         try:
@@ -608,8 +660,6 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
     H = analyse(head, cfg, junit, False, plan, cache)
     B = analyse(base, cfg, None, True, base_plan, cache) if base is not None else None
     notes += H.notes
-    hf, bf = head.files(), (base.files() if base is not None else {})
-    changed = sorted(p for p in set(hf) | set(bf) if hf.get(p) != bf.get(p))
 
     if not cfg.has_model:
         notes.append(f"No {DIR}/model.yaml in the {cfg.inputs_source}: sensitivity, tenancy and conventions are "
@@ -739,7 +789,11 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
                 threats[t.fingerprint] = t
 
     for sp in sarif_paths or []:
-        for t in _sarif(sp, head_sha, set(changed) if B else set(hf), cfg, notes):
+        state = next((r["state"] for r in prov["evidence"] if r["file"] == sp), "unverified")
+        if prov["mode"] == "require" and state not in ("verified", "unverified"):
+            continue    # rejected: reported under evidence provenance, and its findings are not used
+        for t in _sarif(sp, head_sha, set(changed) if B else set(hf), cfg, notes,
+                        can_block=prov["mode"] != "require" or state == "verified"):
             threats[t.fingerprint] = t
     if hypotheses_path:
         for t in _hypotheses(hypotheses_path, diff, cfg):
@@ -1092,7 +1146,9 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
                                            "gate": cfg.policy["gate"], "mandatory_controls": sorted(cfg.mandatory)},
         "inputs": {"read_from": cfg.inputs_source, "proposed_not_applied": cfg.pending},
         "evidence_inputs": {"junit": junit_paths or [], "tf_plan": plan_path, "sarif": sarif_paths or [],
+                            "manifests": manifest_paths or [],
                             "hypotheses": hypotheses_path, "reviewed_by": reviewed_by},
+        "provenance": prov,
         "gate_items": sorted(gate_items, key=lambda g: g["level"]),
         "model_diff": [{"id": el.id, "kind": el.kind, "change": diff[el.id], "file": el.file, "line": el.line,
                         "facts": [{"fact": f, "state": s} for f, s in el.facts]} for el in touched]

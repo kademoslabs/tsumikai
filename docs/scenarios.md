@@ -94,10 +94,35 @@ each need their own evidence for the same control.
 | A malformed group, or an unknown control | Input error, no verdict | `test_malformed_compositions_are_input_errors` |
 | A repository defines its own controls | Validated and listed | `test_model_defined_controls_are_validated_and_listed` |
 
+## Evidence provenance
+
+Added with [evidence provenance](provenance.md). Tests are in `tests/test_provenance.py`.
+
+| Scenario | Expected | Test |
+|---|---|---|
+| Valid evidence from an approved producer | `verified`; credit under `require` | `test_evidence_from_an_approved_producer_is_verified`, `test_verified_evidence_gets_credit_under_require` |
+| Matching revision, incorrect repository | `repository_mismatch` | `test_matching_revision_from_another_repository_is_rejected` |
+| Matching revision, incorrect workflow | `producer_mismatch` | `test_matching_revision_from_an_unapproved_workflow_is_rejected` |
+| Incorrect job identity | `producer_mismatch` | `test_evidence_from_the_wrong_job_is_rejected` |
+| Evidence digest mismatch | `integrity_failure` | `test_a_file_changed_after_the_manifest_was_written_fails_integrity`, `test_a_rewritten_manifest_does_not_hide_a_file_the_run_never_uploaded` |
+| Expired evidence | `expired` | `test_old_evidence_is_expired`, `test_evidence_from_a_superseded_attempt_is_expired` |
+| Missing required matrix job | `incomplete` | `test_a_missing_required_matrix_job_makes_the_evidence_incomplete` |
+| Incomplete evidence production | `incomplete` | `test_evidence_production_that_did_not_finish_is_incomplete` |
+| Duplicate or ambiguous records | `ambiguous`; an identical copy is one record | `test_duplicate_or_conflicting_records_are_ambiguous` |
+| Local evidence without verified provenance | `unverified`; credit in `report` mode, none under `require` | `test_local_evidence_without_a_provider_is_unverified`, `test_the_same_evidence_keeps_its_credit_in_report_mode` |
+| Invalid evidence and a mandatory control | Amber, never green | `test_rejected_evidence_cannot_satisfy_a_mandatory_control`, `test_unverified_evidence_cannot_satisfy_a_mandatory_control_under_require` |
+| A failing test in rejected evidence | Amber, not red | `test_a_failing_test_in_rejected_evidence_is_amber_not_red` |
+| The change edits the producing workflow | `producer_mismatch` | `test_evidence_from_a_workflow_the_change_edits_is_rejected` |
+| The CI provider cannot be reached | Exit 3 under `require`, a note in `report` mode | `test_a_provider_failure_is_a_run_error_not_a_finding` |
+| A scan of unverified origin | Triage only, cannot block | `test_a_scan_of_unverified_origin_cannot_block_under_require` |
+| Hostile or sensitive manifest values | Not copied into the report | `test_hostile_manifest_values_do_not_reach_the_report` |
+| The GitHub provider, against a local stand-in for the API | Verified, rejected and operational-error paths | `test_github_provider_*` |
+| The GitHub provider, against GitHub itself | Verified; wrong job and changed file rejected | `provenance` jobs in the [integration workflow](../integration/README.md#evidence-provenance-jobs) |
+
 ## Not in these scenarios, and not built
 
 - Data-flow graphs and trust boundaries derived from code (`tsumikai graph`).
-- Evidence provenance beyond the revision: repository, workflow and run identity, signed attestations.
+- Evidence provenance on CI systems other than GitHub Actions, and signed attestations.
 - Several required controls per rule, and OWASP ASVS mappings.
 - Monorepo support with one model per service.
 - Ticketing integrations.

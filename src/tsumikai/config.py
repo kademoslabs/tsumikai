@@ -24,7 +24,12 @@ DEFAULT_POLICY = {
         "inputs_from": "base",       # base | head-if-codeowners : where model/exceptions/baseline are read from
         "reopen_on_change": True,    # existing open threats re-enter the gate when their element changes
     },
-    "evidence": {"require_revision": False},   # True: JUnit files must name the revision they were produced from
+    "evidence": {
+        "require_revision": False,   # True: JUnit files must name the revision they were produced from
+        # Where evidence came from (docs/provenance.md). mode: off | report (diagnostics only) | require
+        # (only evidence a CI provider confirmed gets credit).
+        "provenance": {"mode": "report", "repository": None, "producers": [], "max_age_hours": 24},
+    },
     "external_findings": {"trusted": []},      # "tool/rule" globs whose findings may block without human triage
     "mandatory_controls": ["CTL-TENANT-ISOLATION", "CTL-OBJECT-OWNERSHIP", "CTL-AUTHZ", "CTL-DATA-EXPOSURE"],
     "allowed_public_ports": [80, 443],
@@ -68,6 +73,9 @@ class Config:
         self.has_model = bool(model_text)
         self.policy_raw = (yaml.safe_load(policy_text) if policy_text else {}) or {}
         self.policy = _merge(DEFAULT_POLICY, self.policy_raw)
+        prov = (self.policy.get("evidence") or {}).get("provenance")
+        if isinstance(prov, dict) and prov.get("mode") is False:
+            prov["mode"] = "off"      # YAML reads a bare `off` as false
         self.policy_source = policy_source
         self.policy_hash = hashlib.sha256((policy_text or "defaults").encode()).hexdigest()[:16]
         self.exceptions = ((yaml.safe_load(exceptions_text) or {}) if exceptions_text else {}).get("exceptions") or []
