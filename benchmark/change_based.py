@@ -31,6 +31,15 @@ POLICY = """version: 1
 gate: {block_at: high, review_at: high, amber_blocks: true, existing_debt: advisory,
        coverage_gaps: review, inputs_from: base}
 """
+
+
+def public(*routes: str) -> str:
+    """The model's list of routes that need no login. Each entry names who approved it: tsumikai does
+    not treat a route as public without that, and still expects a login check on it."""
+    return "  public:\n" + "".join(
+        f'    - {{route: "{r}", approved_by: "@owners", reason: "open to anyone by design"}}\n' for r in routes)
+
+
 MODELS = {
     "juice-shop": (HERE / "juice-shop-model.yaml").read_text(),
     "NodeGoat": """version: 1
@@ -39,8 +48,7 @@ service: {name: nodegoat, owners: ["@owners"], exposure: internet, multi_tenant:
 routes:
   privileged: ["/benefits"]
   owned: ["/allocations/*", "/profile", "/contributions"]
-  public: ["GET /", "GET /login", "POST /login", "GET /signup", "POST /signup", "GET /logout"]
-conventions:
+""" + public("GET /", "GET /login", "POST /login", "GET /signup", "POST /signup", "GET /logout") + """conventions:
   authentication: {markers: [isLoggedIn]}
   authorization:  {markers: [isAdmin]}
 scope:
@@ -50,8 +58,7 @@ scope:
 service: {name: vampi, owners: ["@owners"], exposure: internet, multi_tenant: false,
           purpose: "VAmPI (benchmark target)."}
 routes:
-  public: ["GET /", "POST /users/v1/login", "POST /users/v1/register"]
-conventions:
+""" + public("GET /", "POST /users/v1/login", "POST /users/v1/register") + """conventions:
   authentication: {markers: [token_validator]}
 scope:
   ignore: ["openapi_specs/*.json"]

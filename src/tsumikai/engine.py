@@ -641,6 +641,12 @@ def _remediation(t: Threat, el: Element | None, elements: dict, cfg: Config) -> 
         else:
             r["clears"] = (f"`{subs['marker']}` on the handler, or a passing test bound with {binding}, or an "
                            f"owner-confirmed assumption for {t.control_id} in {DIR}/model.yaml on the base branch.")
+            if t.rule_id == "TM-S-AUTHN" and cfg.public_route(p["method"], p["path"]):
+                r["note"] = (f"{DIR}/model.yaml lists this route under routes.public without `approved_by`, so "
+                             "it is still required to authenticate.")
+                r["clears"] = (f"If the route is meant to be public: `approved_by` and `reason` on its "
+                               f"routes.public entry in {DIR}/model.yaml on the base branch. Otherwise: "
+                               + r["clears"])
     else:
         fix = cfg.catalog["rule_fixes"].get(t.rule_id) or {}
         r["snippet"], r["clears"] = fix.get("fix", ""), fix.get("clears", "Reviewer decision or exception.")

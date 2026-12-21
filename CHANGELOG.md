@@ -5,6 +5,18 @@ Notable changes to tsumikai, newest first. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); while the version is below 1.0, a minor
 release may change a decision or an output format, and the entry will say so.
 
+## [0.5.1] - 2026-12-21
+
+A route listed as public without an approver is now reported. No decision changes.
+
+### Fixed
+
+- A `routes.public` entry written as a plain string, such as `public: ["/health"]`, has never counted
+  as approved, and nothing said so. `tsumikai validate` and `tsumikai check` now warn about every
+  public entry without `approved_by`, and show the form to write.
+- When such a route is held, the report says the route is listed as public without an approver, and
+  that adding `approved_by` and `reason` clears it. Before, it only asked for a login check.
+
 ## [0.5.0] - 2026-12-21
 
 API inventory reconciliation, and Django routes read as an inventory. Some decisions and one report
@@ -202,6 +214,7 @@ First release on PyPI.
 - Coverage gaps: a changed file that cannot be analysed is amber, not a silent pass.
 - A composite GitHub Action (`action.yml`) and ready-to-copy CircleCI and GitHub Actions configurations.
 
+[0.5.1]: https://github.com/kademoslabs/tsumikai/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/kademoslabs/tsumikai/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kademoslabs/tsumikai/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/kademoslabs/tsumikai/compare/v0.3.0...v0.3.1
