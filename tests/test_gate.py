@@ -2046,3 +2046,39 @@ def test_removing_a_guard_from_a_chained_route_is_held(tmp_path):
     r = check(base, head, junit=None)
     assert r["verdict"] == "amber" and item(r, "Unauthenticated access to GET /v2/notes/{id}")
     assert not [g for g in r["gate_items"] if "DELETE" in g["title"]]
+
+
+# --------------------------------------------------------- public routes
+
+HEALTH_EDIT = ('    return {"ok": True}', '    return {"ok": True, "service": "exports"}')
+PUBLIC_ENTRY = ('    - route: "GET /health"\n      approved_by: "@acme/appsec"\n'
+                '      reason: "liveness probe, returns no data"\n')
+
+
+def _edit_health(head):
+    p = head / "app/main.py"
+    p.write_text(p.read_text().replace(*HEALTH_EDIT, 1))
+
+
+def test_edit_to_an_approved_public_handler_is_green(pr):
+    base, head = pr
+    _edit_health(head)
+    assert check(base, head)["verdict"] == "green"
+
+
+@pytest.mark.parametrize("entry", ['    - "GET /health"\n', '    - route: "GET /health"\n'])
+def test_public_route_without_approver_is_held_and_says_why(pr, entry, capsys):
+    base, head = pr
+    for d in (base, head):
+        m = d / ".tsumikai/model.yaml"
+        assert PUBLIC_ENTRY in m.read_text()
+        m.write_text(m.read_text().replace(PUBLIC_ENTRY, entry))
+    _edit_health(head)
+    r = check(base, head)
+    assert r["verdict"] == "amber"
+    item = next(g for g in r["gate_items"] if g["element"] == "route:GET /health")
+    assert item["rule"] == "TM-S-AUTHN" and "approved_by" in item["clears"]
+    _, warnings = validate.check(engine.load_config(DirTree(str(head)), None, TODAY, None))
+    assert any(f == "routes.public[0]" and "GET /health" in msg and "approved_by" in msg for _, f, msg in warnings)
+    assert main(["validate", "--repo", str(head), "--today", "2026-12-11"]) == 0
+    assert "routes.public[0]" in capsys.readouterr().out

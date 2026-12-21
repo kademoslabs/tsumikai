@@ -101,7 +101,7 @@ rather than fall back to a default.
 | `routes.privileged` | globs | Operations that need a permission check. `"/admin/*"` or `"DELETE /users/*"`. |
 | `routes.owned` | globs | Routes that serve records belonging to one user, such as `"/orders/*"`. Each needs `CTL-OBJECT-OWNERSHIP`. Leave it out and the rule does not exist for the service. |
 | `routes.expensive` | globs | Operations that need rate limiting. |
-| `routes.public[]` | list | `route`, `approved_by`, `reason`. Without `approved_by` the route must still authenticate. |
+| `routes.public[]` | list | `route`, `approved_by`, `reason`. Without `approved_by` the route must still authenticate, and `validate` warns. A plain string such as `"/health"` has no approver, so it is not enough. |
 | `conventions.<name>` | map | `markers` (names recognised as the control), `strict` (bool), `example` (snippet shown in remediation). Names: `authentication`, `authorization`, `tenant_isolation`, `object_ownership`, `audit_logging`, `rate_limiting`, `input_validation`. |
 | `assumptions[]` | list | `id`, `control`, `scope` (route globs), `statement`, `confirmed_by`, `review_by` (date). |
 | `components[]` | list | `id`, `type` (`service`, `worker`, `queue`, `data_store`, `database`, `storage`, `external`, `infrastructure`), `name`, `paths` (repository globs), `description`. See [Cross-component architecture](architecture.md). |

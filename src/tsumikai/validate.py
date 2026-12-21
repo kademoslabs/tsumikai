@@ -66,8 +66,11 @@ def check(cfg: Config) -> tuple[list, list]:
         if a.get("exposure") == "public" and not a.get("approved_by"):
             warn.append((M, f, "public asset without approved_by: public access to it is not treated as approved"))
     for i, r in enumerate((m.get("routes") or {}).get("public") or []):
-        if isinstance(r, dict) and not r.get("approved_by"):
-            warn.append((M, f"routes.public[{i}]", "no approved_by: the route is still required to authenticate"))
+        if not (isinstance(r, dict) and r.get("approved_by")):
+            name = r.get("route") if isinstance(r, dict) else r
+            warn.append((M, f"routes.public[{i}]",
+                         f"`{name}` has no approved_by, so the route is still required to authenticate. "
+                         'Write it as {route: "...", approved_by: "...", reason: "..."}'))
     for k in sorted(set(m.get("conventions") or {}) - conventions):
         err.append((M, f"conventions.{k}", f"unknown convention; known: {', '.join(sorted(conventions))}"))
     for i, a in enumerate(m.get("assumptions") or []):

@@ -71,7 +71,7 @@ customer (baskets, orders, saved cards).
 | VAmPI | Token check removed from the debug endpoint | Stopped | Stopped |
 | VAmPI | Token check removed from the profile endpoint | Stopped | Stopped |
 
-We re-ran the test on version 0.5.0, the current release. Every case gets the same answer as on 0.3.0:
+We re-ran the test on version 0.5.1, the current release. Every case gets the same answer as on 0.3.0:
 12 of 12 stopped, 8 of 8 let through, each decision under 0.7 seconds. [`results.json`](results.json)
 holds that run.
 
@@ -148,9 +148,14 @@ What the numbers hide:
 cannot follow. With it, all 7 dvws-node cases are stopped, for 16 of 16. That number is a regression
 check like the first twelve, not a held-out result: the fix was written after seeing the misses. The
 9 of 16 above is the fair figure, and [`held-out-results.json`](held-out-results.json) keeps that run.
-The false alarm and the weak reasons on vulpy are unchanged.
+The weak reasons on vulpy are unchanged.
 
-Version 0.5.0 gives the same answers as 0.3.1 on all 27 held-out cases.
+**The false alarm was our mistake, and tsumikai did not point it out.** We listed the public pages as
+plain addresses. tsumikai only accepts a public page when the description names who approved it, so it
+ignored our list, and it gave no warning. Version 0.5.1 warns about every such entry and says how to
+write it. The decision rule is the same. With the approver added to our descriptions, the text change
+is let through, for 9 of 9, and the 16 flawed changes are still stopped. Like the 16 of 16, this is a
+check made after seeing the result, not a held-out result. The 8 of 9 above is the fair figure.
 
 ## What it got wrong the first time
 

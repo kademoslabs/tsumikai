@@ -218,9 +218,11 @@ def route_rules(ctx: Ctx, el: Element):
                     (f"data: no asset mapped; assuming service default sensitivity ({sens})", "inferred"))
     if privileged:
         el.facts.append(("privileged operation", "owner-confirmed" if priv_owner else "inferred"))
-    if public:
-        el.facts.append((f"public (unauthenticated) by approval of {public.get('approved_by', 'unknown')}",
-                         "owner-confirmed" if public.get("approved_by") else "unknown"))
+    if public and public.get("approved_by"):
+        el.facts.append((f"public (unauthenticated) by approval of {public['approved_by']}", "owner-confirmed"))
+    elif public:
+        el.facts.append(("listed as public in the model without approved_by: still required to authenticate",
+                         "unknown"))
 
     def rule(cat, rule_id, control, applies, reason, title, scenario, impact, base, cap=None, extra=None):
         if not applies:
@@ -234,7 +236,8 @@ def route_rules(ctx: Ctx, el: Element):
     approved = bool(public and public.get("approved_by"))
     rule("Spoofing", "TM-S-AUTHN", "CTL-AUTHN", not approved,
          f"approved public route ({public.get('approved_by')}: {public.get('reason', 'no reason given')})"
-         if approved else "every non-public entry point needs a verified caller",
+         if approved else "listed under routes.public without approved_by, so it still needs a verified caller"
+         if public else "every non-public entry point needs a verified caller",
          f"Unauthenticated access to {route}",
          f"An anonymous caller invokes {route} directly and the handler runs without a verified identity.",
          f"Anyone on the network path can read or change {sens} data served by this route.", 3)

@@ -11,6 +11,11 @@ How it was kept honest:
     its public and admin addresses, and the addresses that serve one user's records.
   * tsumikai was not changed between writing the cases and the reported run.
 
+One correction was made after that run. The models listed their public addresses as plain strings,
+which tsumikai does not count as approved, so it still expected a login check on them. That caused the
+run's one false alarm. The lists below now name an approver (see `public` in change_based.py). The
+reported run, with the models as first written, is kept in held-out-results.json.
+
 Usage:  held_out.py [WORK_DIR]
 Needs:  git, and `tsumikai` on PATH. Nothing from the applications is executed.
 """
@@ -20,7 +25,7 @@ import sys
 
 import change_based as cb
 
-F, C, H = cb.F, cb.C, cb.H
+F, C, H, public = cb.F, cb.C, cb.H, cb.public
 
 cb.TARGETS = {
     "dvna": ("https://github.com/appsecco/dvna.git", "9ba473add536f66ac9007966acb2a775dd31277a"),
@@ -38,10 +43,9 @@ service: {name: dvna, owners: ["@owners"], exposure: internet, multi_tenant: fal
 routes:
   privileged: ["/app/admin*", "/admin*"]
   owned: ["/app/useredit", "/useredit"]
-  public: ["GET /login", "POST /login", "GET /register", "POST /register", "GET /logout",
-           "GET /forgotpw", "POST /forgotpw", "GET /resetpw", "POST /resetpw",
-           "GET /app/redirect", "GET /redirect"]
-conventions:
+""" + public("GET /login", "POST /login", "GET /register", "POST /register", "GET /logout",
+             "GET /forgotpw", "POST /forgotpw", "GET /resetpw", "POST /resetpw",
+             "GET /app/redirect", "GET /redirect") + """conventions:
   authentication: {markers: [isAuthenticated]}
 """,
     "dvws-node": """version: 1
@@ -51,9 +55,8 @@ routes:
   privileged: ["/api/v2/admin/*", "/v2/admin/*"]
   owned: ["/api/v2/notes/*", "/v2/notes/*", "/api/v2/support/tickets/*", "/v2/support/tickets/*",
           "/api/v2/notifications/*", "/v2/notifications/*", "/api/v2/passphrase/*", "/v2/passphrase/*"]
-  public: ["/api/v1/info", "/v1/info", "/api/v2/info", "/v2/info", "/api/v2/login", "/v2/login",
-           "/api/v1/login", "/v1/login", "POST /api/v2/users", "POST /v2/users"]
-conventions:
+""" + public("/api/v1/info", "/v1/info", "/api/v2/info", "/v2/info", "/api/v2/login", "/v2/login",
+             "/api/v1/login", "/v1/login", "POST /api/v2/users", "POST /v2/users") + """conventions:
   authentication: {markers: [validateToken]}
   authorization: {markers: [guard.check]}
 scope:
@@ -64,9 +67,8 @@ service: {name: vulpy, owners: ["@owners"], exposure: internet, multi_tenant: fa
           purpose: "Vulpy, the vulnerable copy under bad/ (held-out benchmark target)."}
 routes:
   owned: ["/user/chpasswd", "/mfa*"]
-  public: ["GET /", "/user/login", "/user/create", "/hello*", "/csp*", "POST /api/key",
-           "GET /posts*", "GET /api/post/*"]
-conventions:
+""" + public("GET /", "/user/login", "/user/create", "/hello*", "/csp*", "POST /api/key",
+             "GET /posts*", "GET /api/post/*") + """conventions:
   authentication: {markers: [authenticate]}
 scope:
   ignore: ["good/**", "utils/**"]
