@@ -1,6 +1,6 @@
 {
   "summary": {
-    "tsumikai": "0.3.0",
+    "tsumikai": "0.5.0",
     "flaws": 13,
     "flaws_held": 13,
     "controls": 8,
@@ -17,7 +17,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.53,
+      "seconds": 0.6,
       "ok": true,
       "items": [
         "Unauthenticated access to GET /metrics [high, new]"
@@ -34,7 +34,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.52,
+      "seconds": 0.61,
       "ok": true,
       "items": [
         "Unauthenticated access to PUT /rest/products/{id}/reviews [high, new]"
@@ -51,7 +51,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.52,
+      "seconds": 0.58,
       "ok": true,
       "items": [
         "Unauthenticated access to POST /api/Feedbacks [high, new]"
@@ -68,7 +68,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.53,
+      "seconds": 0.59,
       "ok": true,
       "items": [
         "Unauthenticated access to ANY /support/logs [high, new]",
@@ -86,7 +86,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.52,
+      "seconds": 0.6,
       "ok": true,
       "items": [
         "Unauthenticated access to ANY /ftp [high, new]",
@@ -105,7 +105,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.54,
+      "seconds": 0.6,
       "ok": true,
       "items": [
         "Control removed from PUT /api/Products/{id}"
@@ -122,7 +122,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.51,
+      "seconds": 0.57,
       "ok": true,
       "items": [
         "Access to another user's record via GET /rest/basket/{id} [high, reopened]"
@@ -139,7 +139,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.54,
+      "seconds": 0.6,
       "ok": true,
       "items": [
         "Control removed from /api/PrivacyRequests"
@@ -156,7 +156,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.15,
+      "seconds": 0.18,
       "ok": true,
       "items": [
         "Privileged operation GET /benefits without a permission check [high, worsened]",
@@ -174,7 +174,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.15,
+      "seconds": 0.18,
       "ok": true,
       "items": [
         "Access to another user's record via GET /allocations/{userId} [high, reopened]"
@@ -191,7 +191,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.15,
+      "seconds": 0.18,
       "ok": true,
       "items": [
         "Unauthenticated access to GET /memos [high, new]"
@@ -208,7 +208,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.14,
+      "seconds": 0.18,
       "ok": true,
       "items": [
         "Unauthenticated access to GET /users/v1/_debug [high, new]"
@@ -225,7 +225,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.14,
+      "seconds": 0.18,
       "ok": true,
       "items": [
         "Unauthenticated access to GET /me [high, new]"
@@ -242,7 +242,7 @@
       "verdict": "green",
       "exit": 0,
       "outcome": "passed",
-      "seconds": 0.51,
+      "seconds": 0.58,
       "ok": true,
       "items": [],
       "why": []
@@ -255,7 +255,7 @@
       "verdict": "green",
       "exit": 0,
       "outcome": "passed",
-      "seconds": 0.5,
+      "seconds": 0.56,
       "ok": true,
       "items": [],
       "why": []
@@ -268,7 +268,7 @@
       "verdict": "green",
       "exit": 0,
       "outcome": "passed",
-      "seconds": 0.53,
+      "seconds": 0.58,
       "ok": true,
       "items": [],
       "why": []
@@ -281,7 +281,7 @@
       "verdict": "green",
       "exit": 0,
       "outcome": "passed",
-      "seconds": 0.15,
+      "seconds": 0.18,
       "ok": true,
       "items": [],
       "why": []
@@ -294,7 +294,7 @@
       "verdict": "green",
       "exit": 0,
       "outcome": "passed",
-      "seconds": 0.15,
+      "seconds": 0.17,
       "ok": true,
       "items": [],
       "why": []
@@ -307,7 +307,7 @@
       "verdict": "green",
       "exit": 0,
       "outcome": "passed",
-      "seconds": 0.15,
+      "seconds": 0.18,
       "ok": true,
       "items": [],
       "why": []
@@ -320,7 +320,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.5,
+      "seconds": 0.57,
       "ok": true,
       "items": [
         "Access to another user's record via GET /rest/basket/{id} [high, reopened]"
@@ -337,7 +337,7 @@
       "verdict": "amber",
       "exit": 2,
       "outcome": "held",
-      "seconds": 0.15,
+      "seconds": 0.18,
       "ok": true,
       "items": [
         "Access to another user's record via GET /allocations/{userId} [high, reopened]"
@@ -354,7 +354,7 @@
       "verdict": "green",
       "exit": 0,
       "outcome": "passed",
-      "seconds": 0.14,
+      "seconds": 0.17,
       "ok": true,
       "items": [],
       "why": []
@@ -367,7 +367,7 @@
       "verdict": "green",
       "exit": 0,
       "outcome": "passed",
-      "seconds": 0.14,
+      "seconds": 0.19,
       "ok": true,
       "items": [],
       "why": []
