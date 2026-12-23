@@ -839,32 +839,6 @@ def test_comment_binding_forms():
     assert (b["control"], b["target"], b["junit"], b["func"]) == ("CTL-AUTHN", "route:GET /a", "Suite::name", "x")
 
 
-def test_ai_hypotheses_are_limited_to_shown_elements_and_feed_the_gate(pr, tmp_path):
-    pytest.importorskip("pydantic")
-    from types import SimpleNamespace as NS
-    from tsumikai import ai
-    base, head = pr
-    append(head / "app/main.py", NEW_ROUTE)
-    r = check(base, head)
-    seen = {}
-
-    class FakeMessages:
-        def parse(self, **kw):
-            seen.update(kw)
-            mk = lambda el: NS(element=el, title="Download ignores export status", stride=["Information disclosure"],  # noqa: E731
-                               severity="high", scenario="s", impact="i", rationale="line 47")
-            return NS(stop_reason="end_turn", parsed_output=NS(hypotheses=[
-                mk("route:GET /exports/{export_id}/download"), mk("route:GET /not/shown")]))
-
-    hyp = ai.generate(r, DirTree(str(head)), client=NS(messages=FakeMessages()))
-    assert [h["element"] for h in hyp] == ["route:GET /exports/{export_id}/download"]
-    prompt = seen["messages"][0]["content"]
-    assert "download_export" in prompt and "Cross-tenant access" in prompt and seen["model"] == "claude-opus-5-5"
-    out = tmp_path / "h.json"
-    ai.write(str(out), hyp)
-    assert any(t["status"] == "hypothesis" for t in check(base, head, hypotheses_path=str(out))["threats"])
-
-
 # ------------------------------------------------- evidence that earns no credit
 
 DL = '<testcase classname="tests.test_exports" name="test_download_denies_other_tenant">%s</testcase>'

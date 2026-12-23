@@ -448,17 +448,37 @@ def cmd_controls(a) -> int:
 
 
 def cmd_hypothesize(a) -> int:
-    """Ask Claude for scenarios the rules may have missed. Sends excerpts of changed files to the API."""
+    """Run the scenario agent. It reads the repository with read-only tools; what it reads goes to the API."""
     from . import ai
     try:
         r, _ = _run(a)
+        head, base, _ = _trees(a)
     except RunError as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_ERROR
-    head, _, _ = _trees(a)
-    hyp = ai.generate(r, head, model=a.model)
+
+    def log(call):
+        if a.verbose:
+            args = " ".join(f"{k}={v}" for k, v in call["input"].items())
+            print(f"  step {call['step']}: {call['tool']} {args}" + ("" if call["ok"] else f"  -> {call['error']}"),
+                  file=sys.stderr)
+
+    try:
+        hyp, trace = ai.generate(r, head, base, model=a.model, max_steps=a.max_steps, effort=a.effort,
+                                 exclude=tuple(a.exclude or ()), log=log)
+    except ai.AIError as e:
+        print(f"error: tsumikai hypothesize: {e}", file=sys.stderr)
+        return EXIT_ERROR
     ai.write(a.out, hyp)
-    print(f"wrote {a.out}: {len(hyp)} hypothesis(es). Pass it to `tsumikai check --hypotheses {a.out}`.")
+    if a.trace:
+        ai.write(a.trace, trace)
+    print(f"wrote {a.out}: {len(hyp)} hypothesis(es). The agent read {len(trace['files_read'])} file(s) in "
+          f"{trace['steps']} step(s)" + (f"; {trace['rejected']} scenario(s) were rejected for citing a line "
+                                         "it had not read" if trace["rejected"] else "") + ".")
+    if trace["stopped"] not in ("finished", "nothing changed"):
+        print(f"warning: the agent stopped early ({trace['stopped']}); its review may be incomplete. "
+              "Raise --max-steps or narrow the change.", file=sys.stderr)
+    print(f"Pass it to `tsumikai check --hypotheses {a.out}`.")
     return 0
 
 
@@ -600,13 +620,23 @@ def main(argv=None) -> int:
     k.add_argument("--repo", default=".", help="repository whose model may define its own controls")
     k.set_defaults(fn=cmd_controls)
 
-    h = sub.add_parser("hypothesize", help="optional: ask Claude for threat scenarios the rules may have "
-                       "missed (sends excerpts of changed files to the Claude API)")
+    h = sub.add_parser("hypothesize", help="optional: an agent reads the repository and proposes threat "
+                       "scenarios the rules may have missed (sends the source it reads to the Claude API)")
     for flag in ("--repo", "--base", "--base-dir", "--head", "--revision", "--today"):
         h.add_argument(flag, default="." if flag == "--repo" else None)
     h.add_argument("--full", action="store_true")
     h.add_argument("--out", default="tsumikai-hypotheses.json")
     h.add_argument("--model", default="claude-opus-5-5")
+    h.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"],
+                   help="how hard the model works on each step (default: high)")
+    h.add_argument("--max-steps", type=int, default=40, metavar="N",
+                   help="stop after N model turns (default: 40); scenarios recorded so far are kept")
+    h.add_argument("--exclude", action="append", metavar="GLOB",
+                   help="never show the agent files matching this glob (repeatable). Files that commonly "
+                        "hold credentials, such as .env and *.pem, are always withheld")
+    h.add_argument("--trace", metavar="FILE",
+                   help="write what the agent did (tool calls, files read, token use; no file contents)")
+    h.add_argument("--verbose", action="store_true", help="print each tool call as it happens")
     h.set_defaults(fn=cmd_hypothesize)
 
     i = sub.add_parser("init", help="scaffold .tsumikai/ (model, policy, exceptions)")
