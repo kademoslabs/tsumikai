@@ -28,13 +28,21 @@ reviewer accepts can be promoted into the model. Decisions change only for a pol
 - **A benchmark for the agent** (`benchmark/agent_bench.py`): 12 flawed changes the rules cannot
   see and 6 harmless ones, on a small service written for the purpose, scored from the agent's
   output. First run: 10 of 12 flawed changes found, and a false alarm on 5 of 6 harmless ones,
-  each about a real weakness that was already in the code. The agent does not yet tell a new
-  problem from an existing one, so treat it as advisory.
+  each about a real weakness that was already in the code. Showing the agent the change and
+  marking scenarios as new or already there was added in answer; the test has not been re-run
+  since, so treat the agent as advisory.
 - The agent's trace counts input tokens served from the API's cache.
 
-- **`tsumikai hypothesize` is an agent.** It starts from the changed elements, then lists, reads and
+- **`tsumikai hypothesize` is an agent.** It is shown what the change did, then lists, reads and
   searches files in the revision under review to follow the code, and can compare with the code
   before the change. It has no tool that writes, runs a command or reaches the network.
+- **Any model provider.** `--provider openai` and `--provider gemini` (with `--model`), or any
+  service or local server with an OpenAI-style API through `--base-url`. Anthropic stays the default.
+  The other providers need no extra package. They are tested against a stand-in server, not the real
+  services.
+- **New or already there.** The agent says whether each scenario was introduced by the change. One
+  marked as introduced must cite changed code. One the code already allowed is listed as an existing
+  problem and does not hold the change. In a hypotheses file this is `"introduced": true|false`.
 - Each scenario from the agent names a `file` and `line`. A scenario citing a line the agent did not
   read is rejected.
 - Files that commonly hold credentials (`.env`, `*.pem`, `*.tfstate` and similar) are never shown to
@@ -58,8 +66,9 @@ reviewer accepts can be promoted into the model. Decisions change only for a pol
 
 ### Changed
 
-- `tsumikai hypothesize` sends the source its agent reads to the Claude API, where it used to send
-  only excerpts around the changed lines. It makes several API requests per run, not one.
+- `tsumikai hypothesize` sends the source its agent reads to the provider you choose, where it used
+  to send only excerpts around the changed lines to the Claude API. It makes several requests per
+  run, not one.
 - A failed `hypothesize` run (no SDK, no credentials, API error, declined request) exits with `3` and writes no file.
   It used to exit with `1`.
 

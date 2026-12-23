@@ -612,6 +612,15 @@ def _hypotheses(path: str, changed_elements: dict, cfg: Config, record: dict | N
                     origin],
                    fingerprint(cfg.name, eid, rid))
         t.change = "new" if eid in changed_elements else "existing"
+        if h.get("introduced") is False:
+            # the proposer says the code already allowed this before the change: an existing problem,
+            # treated as policy `existing_debt` treats the others
+            t.change = "existing"
+            t.evidence.append(Evidence("unknown", "the proposer says the code already allowed this before the "
+                                       "change, so it is listed as an existing problem; this is not checked", path))
+        elif h.get("introduced") is True:
+            t.evidence.append(Evidence("unknown", "the proposer says this change introduced it; this is not "
+                                       "checked", path))
         out.append(t)
     return out
 

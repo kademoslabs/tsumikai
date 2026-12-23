@@ -76,7 +76,7 @@ def test_a_run_is_scored_and_summarised_end_to_end(tmp_path):
         tool("read_file", path=path, start_line=lo, end_line=lo + 3),
         tool("record_scenario", element=c["element"], title="Export lookup no longer filters by tenant",
              stride=["Information disclosure"], severity="high", scenario="s", impact="i", rationale="r",
-             file=path, line=lo + 2)))
+             file=path, line=lo + 2, introduced_by_change=True)))
     assert hit["score"]["outcome"] == "found" and hit["rules_alone"] == "green" and hit["with_agent"] == "amber"
     assert hit["trace"]["files_read"] == ["app/main.py", "app/repo.py"] and hit["follow"]
     miss = bench.run_case(c, tmp_path / "b", client=Script())
@@ -91,17 +91,17 @@ def test_a_run_is_scored_and_summarised_end_to_end(tmp_path):
 
 
 def test_check_command_makes_no_api_call(monkeypatch, capsys):
-    monkeypatch.setattr(bench.ai, "_client", lambda: pytest.fail("check must not create an API client"))
+    monkeypatch.setattr(bench.ai, "make_backend", lambda *a, **k: pytest.fail("check must not reach a provider"))
     assert bench.main(["check"]) == 0
     assert "18 case(s), 0 problem(s)." in capsys.readouterr().out
 
 
 def test_run_saves_after_every_case_and_stops_when_the_account_cannot_continue(tmp_path, monkeypatch, capsys):
     import json
-    monkeypatch.setattr(bench.ai, "_client", lambda: object())
+    monkeypatch.setattr(bench.ai, "make_backend", lambda *a, **k: NS(provider="anthropic", model="m"))
     calls = []
 
-    def fake(case, work, client=None, **opts):
+    def fake(case, work, **opts):
         calls.append(case["name"])
         row = {"case": case["name"], "kind": case["kind"], "follow": case["follow"]}
         if len(calls) == 3:

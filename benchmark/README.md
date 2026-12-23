@@ -276,8 +276,11 @@ scenarios about code the change did not touch.
 - The fix is not to make it say less. It is to tell it what changed, have it mark each scenario as
   new with this change or already there, and treat the second kind the way tsumikai treats other
   existing problems: listed, and not a reason to hold the change.
-- We have not made that change. When we do, the run above stays here, as the earlier runs of the
-  first test do.
+- That change is now in 0.6.0: the agent is shown the change line by line, marks each scenario as
+  new or already there, and only new ones can hold a change. **It has not been run on this test
+  yet**, so we do not know whether it works. The run above was made before it and stays here, as the
+  earlier runs of the first test do. A harmless change now counts as a false alarm only when a
+  scenario would actually hold it.
 
 The token counts in this file are too low. The run did not count input the API served from its
 cache, which is most of it. That is fixed for later runs, so this run's cost cannot be read from the
@@ -299,7 +302,13 @@ python tsumikai/benchmark/agent_bench.py check     # no API calls: confirms the 
 python tsumikai/benchmark/agent_bench.py run --runs 3
 ```
 
-`run` calls the Claude API several times per case and costs money. It sends only the benchmark
+To use another provider, set its key and name the model, for example
+`run --provider openai --model <model>` with `OPENAI_API_KEY`, `--provider gemini` with
+`GEMINI_API_KEY`, or `--base-url http://localhost:11434/v1` for a local server. Those need no
+`pip install anthropic`. Results from different models are not comparable with each other, so the
+file records which one was used.
+
+`run` calls the model provider several times per case and costs money. It sends only the benchmark
 service's own code. Results are written to `agent-results.json` after every case, with every scenario
 the agent recorded, so that anyone can read them and disagree with the scoring. If the account runs
 out of credit the run stops and keeps what it measured.

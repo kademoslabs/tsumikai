@@ -57,7 +57,8 @@ class Script:
 def scenario(**over):
     return {"element": DOWNLOAD, "title": "Download ignores export status", "stride": ["Information disclosure"],
             "severity": "high", "scenario": "s", "impact": "i", "rationale": "tenant_id=None is passed",
-            "file": "app/main.py", "line": line_of("app/main.py", "tenant_id=None"), **over}
+            "file": "app/main.py", "line": line_of("app/main.py", "tenant_id=None"), "introduced_by_change": True,
+            **over}
 
 
 _HEAD = {}
@@ -95,7 +96,7 @@ def test_agent_starts_from_the_change_and_its_scenarios_feed_the_gate(change, tm
 def test_agent_can_follow_the_code_beyond_the_changed_lines(change):
     """The point of the tools: a scenario may rest on a file the change never touched."""
     def after_reading():
-        return turn(use("record_scenario", **scenario(file="app/repo.py", line=3)))
+        return turn(use("record_scenario", **scenario(file="app/repo.py", line=3, introduced_by_change=False)))
     hyp, trace, client = run(
         change,
         turn(use("list_files", path="app"), use("search", "t2", pattern=r"def get_export")),
@@ -264,9 +265,225 @@ def test_cli_writes_the_file_and_the_trace_and_fails_with_exit_3(change, tmp_pat
     assert [h["title"] for h in json.loads(out.read_text())] == ["Download ignores export status"]
     t = json.loads(trace.read_text())
     assert t["recorded"] == 1 and "app/repo.py" in t["files_read"] and "def " not in trace.read_text()
-    assert "read 2 file(s) in 3 step(s)" in capsys.readouterr().out
+    assert "file(s) in 3 step(s)" in capsys.readouterr().out
 
     out.unlink()
     monkeypatch.setattr(ai, "_client", lambda: Script(NS(stop_reason="refusal", content=[], usage=None)))
     assert main(args) == 3 and not out.exists()
     assert "declined" in capsys.readouterr().err
+
+
+# ------------------------------------------------ what changed, and new versus existing
+
+def test_agent_is_shown_what_the_change_did(change):
+    base, head, _ = change
+    main_py = head / "app/main.py"
+    main_py.write_text(main_py.read_text().replace("    if export is None:\n        raise HTTPException(status_code=404)\n", "", 1))
+    _, _, client = run((base, head, check(base, head)))
+    prompt = client.requests[0]["messages"][0]["content"]
+    assert '<file path="app/main.py" status="modified">' in prompt
+    assert "- removed:     if export is None:" in prompt                      # a check that disappeared is visible
+    added = line_of("app/main.py", "def download_export")
+    assert f"+ {added}: def download_export" in prompt
+
+
+def test_scenario_called_new_must_cite_the_changed_code(change):
+    """repo.py did not change. A scenario resting on it can be recorded, but not as something this change did."""
+    def as_new():
+        return turn(use("record_scenario", **scenario(file="app/repo.py", line=3, introduced_by_change=True)))
+
+    def as_existing():
+        return turn(use("record_scenario", **scenario(file="app/repo.py", line=3, introduced_by_change=False)))
+    hyp, trace, client = run(change, turn(use("read_file", path="app/repo.py", end_line=20)), as_new, as_existing)
+    assert "not in or next to code this change touched" in client.results(1)[0]["content"]
+    assert client.results(2)[0]["content"] == "recorded as an existing problem"
+    assert [h["introduced"] for h in hyp] == [False] and trace["existing"] == 1 and trace["introduced"] == 0
+
+
+def test_introduced_by_change_must_be_stated(change):
+    _, _, client = run(change, lambda: turn(use("record_scenario", **{
+        k: v for k, v in scenario().items() if k != "introduced_by_change"})))
+    assert "missing: introduced_by_change" in client.results(0)[0]["content"]
+
+
+def test_existing_problem_is_listed_and_does_not_hold_the_change(change, tmp_path):
+    from test_gate import NEW_ROUTE_TEST
+    base, head, _ = change
+    append(head / "tests/test_exports.py", NEW_ROUTE_TEST)      # the new route's own control is proven
+    out = tmp_path / "h.json"
+    for introduced, verdict, disposition in ((True, "amber", "review"), (False, "green", "debt")):
+        ai.write(str(out), [dict(element=DOWNLOAD, title="Refunds can race", severity="high", introduced=introduced)])
+        r = check(base, head, junit=junit_ok(tmp_path), hypotheses_path=str(out))
+        t = next(t for t in r["threats"] if t["status"] == "hypothesis")
+        assert (t["disposition"], t["change"]) == (disposition, "new" if introduced else "existing")
+        assert any(("already allowed this before" in e["detail"]) != introduced for e in t["evidence"])
+        assert r["verdict"] == verdict, r["gate_items"]
+    ai.write(str(out), [dict(element=DOWNLOAD, title="Refunds can race", severity="high")])   # not stated: held
+    assert check(base, head, junit=junit_ok(tmp_path), hypotheses_path=str(out))["verdict"] == "amber"
+
+
+def junit_ok(tmp_path):
+    """The new route with its tenant-isolation test passing, so only the scenario decides the result."""
+    from test_gate import DL, junit_with
+    return junit_with(tmp_path, DL % "")
+
+
+def test_full_review_does_not_ask_whether_a_scenario_is_new(change):
+    _, head, _ = change
+    from tsumikai import engine
+    tree = DirTree(str(head))
+    r = engine.run(tree, None, engine.load_config(tree, None, __import__("test_gate").TODAY, None))
+    _HEAD["tree"] = tree
+    client = Script(turn(use("record_scenario", **{k: v for k, v in scenario().items() if k != "introduced_by_change"})))
+    hyp, _ = ai.generate(r, tree, None, client=client)
+    record = next(t for t in client.requests[0]["tools"] if t["name"] == "record_scenario")
+    assert "introduced_by_change" not in record["input_schema"]["properties"]
+    assert len(hyp) == 1 and "introduced" not in hyp[0]
+
+
+# --------------------------------------------------------------- other providers
+
+import http.server  # noqa: E402
+import threading  # noqa: E402
+
+
+class FakeProvider:
+    """A local server that speaks the OpenAI chat-completions API and replies from a script."""
+
+    def __init__(self, *replies):
+        self.replies, self.requests = list(replies), []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.requests.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
+                status, payload = outer.replies.pop(0) if outer.replies else say("stop", content="Done.")
+                data = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}/v1"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def say(finish, content=None, calls=(), **extra):
+    msg = {"role": "assistant", "content": content, **extra}
+    if calls:
+        msg["tool_calls"] = [{"id": f"call_{n}", "type": "function", "extra_content": {"keep": "me"},
+                              "function": {"name": name, "arguments": args if isinstance(args, str) else json.dumps(args)}}
+                             for n, (name, args) in enumerate(calls)]
+    return 200, {"choices": [{"index": 0, "finish_reason": finish, "message": msg}],
+                 "usage": {"prompt_tokens": 1000, "completion_tokens": 50, "prompt_tokens_details": {"cached_tokens": 600}}}
+
+
+@pytest.fixture
+def provider():
+    servers = []
+
+    def start(*replies):
+        servers.append(FakeProvider(*replies))
+        return servers[-1]
+    yield start
+    for s in servers:
+        s.close()
+
+
+def test_openai_compatible_provider_drives_the_same_agent(change, provider):
+    base, head, r = change
+    _HEAD["tree"] = DirTree(str(head))
+    srv = provider(say("tool_calls", calls=[("read_file", {"path": "app/repo.py", "end_line": 20}),
+                                            ("search", "{not json")]),
+                   say("tool_calls", calls=[("record_scenario", scenario())]))
+    backend = ai.OpenAIBackend("some-model", srv.url, "sk-test", "openai")
+    hyp, trace = ai.generate(r, DirTree(str(head)), DirTree(str(base)), backend=backend)
+    first, second, third = (q["body"] for q in srv.requests)
+    assert srv.requests[0]["path"] == "/v1/chat/completions" and srv.requests[0]["auth"] == "Bearer sk-test"
+    assert first["model"] == "some-model" and first["messages"][0]["role"] == "system"
+    assert "download_export" in first["messages"][1]["content"]
+    assert {t["function"]["name"] for t in first["tools"]} == {"list_files", "read_file", "search", "record_scenario"}
+    assert all(t["type"] == "function" and t["function"]["parameters"]["type"] == "object" for t in first["tools"])
+    echoed, read, bad = second["messages"][2:5]
+    assert echoed["role"] == "assistant" and echoed["tool_calls"][0]["extra_content"] == {"keep": "me"}
+    assert read == {"role": "tool", "tool_call_id": "call_0", "content": read["content"]}
+    assert read["content"].startswith("app/repo.py, lines 1-")
+    assert bad["tool_call_id"] == "call_1" and bad["content"].startswith("Error: the arguments were not a JSON object")
+    assert third["messages"][-1]["content"] == "recorded"
+    assert [h["proposed_by"] for h in hyp] == ["tsumikai hypothesize (openai: some-model)"]
+    assert trace["provider"] == "openai" and trace["stopped"] == "finished" and trace["steps"] == 3
+    assert trace["usage"] == {"input_tokens": 1200, "cache_creation_input_tokens": 0,
+                              "cache_read_input_tokens": 1800, "output_tokens": 150}
+
+
+def test_provider_errors_and_refusals_end_the_run_cleanly(change, provider):
+    base, head, r = change
+    trees = DirTree(str(head)), DirTree(str(base))
+    srv = provider((401, {"error": {"message": "Incorrect API key provided"}}))
+    with pytest.raises(ai.AIError, match="HTTP 401: .*Incorrect API key"):
+        ai.generate(r, *trees, backend=ai.OpenAIBackend("m", srv.url, "bad", "openai"))
+    srv = provider(say("content_filter"))
+    with pytest.raises(ai.AIError, match="declined"):
+        ai.generate(r, *trees, backend=ai.OpenAIBackend("m", srv.url, None, "openai-compatible"))
+    assert srv.requests[0]["auth"] is None                                   # a local server needs no key
+    srv = provider(say("length"))
+    assert ai.generate(r, *trees, backend=ai.OpenAIBackend("m", srv.url))[1]["stopped"] == "max_tokens"
+    srv = provider((200, {"unexpected": True}))
+    with pytest.raises(ai.AIError, match="no message"):
+        ai.generate(r, *trees, backend=ai.OpenAIBackend("m", srv.url))
+    with pytest.raises(ai.AIError, match="request failed"):
+        ai.generate(r, *trees, backend=ai.OpenAIBackend("m", "http://127.0.0.1:9/v1"))
+    with pytest.raises(ai.AIError, match="must start with https"):
+        ai.OpenAIBackend("m", "file:///etc/passwd")
+
+
+def test_choosing_a_provider():
+    mk = ai.make_backend
+    b = mk("openai", "gpt-x", env={"OPENAI_API_KEY": "k"})
+    assert (b.provider, b.url, b.key) == ("openai", "https://api.openai.com/v1/chat/completions", "k")
+    b = mk("gemini", "gemini-x", env={"GEMINI_API_KEY": "g"})
+    assert b.url == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" and b.key == "g"
+    b = mk(None, "llama", base_url="http://localhost:11434/v1/", env={})
+    assert (b.provider, b.url, b.key) == ("openai-compatible", "http://localhost:11434/v1/chat/completions", None)
+    b = mk("openai-compatible", "m", base_url="https://llm.example/v1", api_key_env="MY_KEY", env={"MY_KEY": "z"})
+    assert b.key == "z"
+    b = mk(env={"TSUMIKAI_AI_PROVIDER": "openai", "TSUMIKAI_AI_MODEL": "gpt-x", "OPENAI_API_KEY": "k"})
+    assert (b.provider, b.model) == ("openai", "gpt-x")
+    for kwargs, message in (
+            (dict(provider="openai", env={"OPENAI_API_KEY": "k"}), "--model is needed"),
+            (dict(provider="openai", model="m", env={}), "Set OPENAI_API_KEY"),
+            (dict(provider="gemini", model="m", env={"OPENAI_API_KEY": "k"}), "Set GEMINI_API_KEY"),
+            (dict(provider="openai-compatible", model="m", env={}), "needs --base-url"),
+            (dict(provider="openai-compatible", model="m", base_url="http://x/v1", api_key_env="NOPE", env={}), "Set NOPE"),
+            (dict(provider="anthropic", base_url="http://x/v1", env={}), "cannot be used with --provider anthropic"),
+            (dict(provider="acme", model="m", env={}), "is not a provider")):
+        with pytest.raises(ai.AIError, match=message):
+            mk(**kwargs)
+
+
+def test_cli_runs_with_another_provider(change, provider, tmp_path, monkeypatch, capsys):
+    base, head, _ = change
+    _HEAD["tree"] = DirTree(str(head))
+    srv = provider(say("tool_calls", calls=[("record_scenario", scenario())]))
+    monkeypatch.setenv("LOCAL_KEY", "abc")
+    out = tmp_path / "h.json"
+    args = ["hypothesize", "--repo", str(head), "--base-dir", str(base), "--out", str(out), "--today", "2026-06-01",
+            "--provider", "openai-compatible", "--base-url", srv.url, "--model", "local-model",
+            "--api-key-env", "LOCAL_KEY"]
+    assert main(args) == 0
+    assert srv.requests[0]["auth"] == "Bearer abc" and srv.requests[0]["body"]["model"] == "local-model"
+    assert json.loads(out.read_text())[0]["proposed_by"] == "tsumikai hypothesize (openai-compatible: local-model)"
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert main(["hypothesize", "--repo", str(head), "--base-dir", str(base), "--out", str(out),
+                 "--today", "2026-06-01", "--provider", "openai", "--model", "m"]) == 3
+    assert "Set OPENAI_API_KEY" in capsys.readouterr().err

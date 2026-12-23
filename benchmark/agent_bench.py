@@ -10,8 +10,8 @@ wrong, and the question is whether the agent stays quiet.
 How a run is scored:
   * Flawed case, found: the agent recorded a scenario that cites the code where the flaw is and whose
     text names the right problem. Citing the right place for another reason is a near miss, not a hit.
-  * Harmless case, false alarm: the agent recorded a scenario at high or critical severity, which is
-    what would hold the change under the default policy.
+  * Harmless case, false alarm: the agent recorded a scenario that holds the change under the default
+    policy: high or critical severity, and not marked as a problem the code already had.
 The script decides both from the output alone. Every scenario is kept in the results file so a person
 can read them and disagree.
 
@@ -25,10 +25,12 @@ small. Treat the result as a first measurement, not as a prediction for your cod
 
 Usage:
   agent_bench.py check                 # no API calls: confirm every case is well formed
-  agent_bench.py run [--runs N] [--only NAME] [--model ID] [--effort LEVEL] [--out FILE]
+  agent_bench.py run [--runs N] [--only NAME] [--provider NAME] [--model ID] [--out FILE]
 
-`run` calls the Claude API several times per case per run and costs money. It needs the Anthropic SDK
-(`pip install anthropic`) and an API key in ANTHROPIC_API_KEY. `check` needs neither. The results file is
+`run` calls a model provider several times per case per run and costs money. With the default provider
+it needs the Anthropic SDK (`pip install anthropic`) and an API key in ANTHROPIC_API_KEY. With
+`--provider openai --model …` or `--provider gemini --model …` it needs only OPENAI_API_KEY or
+GEMINI_API_KEY. `check` needs none of these. The results file is
 rewritten after every case, so a run that stops early keeps what it measured.
 
 The first run, kept as it was written, is in agent-first-run.json. Do not overwrite it.
@@ -56,7 +58,8 @@ APP = HERE / "agent" / "app"
 MAIN, BILLING, ACCOUNTS, REPO = "app/main.py", "app/billing.py", "app/accounts.py", "app/repo.py"
 REFUND = "route:POST /invoices/{invoice_id}/refund"
 HOLD = ("high", "critical")   # severities that hold a change under the default policy
-CANNOT_CONTINUE = r"no Anthropic credentials|credit balance|AuthenticationError|PermissionDeniedError"
+CANNOT_CONTINUE = (r"no Anthropic credentials|no API key|credit balance|insufficient_quota|AuthenticationError|"
+                   r"PermissionDeniedError|HTTP 40[13]")
 
 
 def flaw(name, what, element, edits, anchors, words, follow=False):
@@ -235,8 +238,9 @@ def review(base: Path, head: Path, hypotheses: str | None = None) -> dict:
 
 def score(case: dict, scenarios: list, head: Path) -> dict:
     """Judge one run from the agent's output alone."""
+    holds = lambda s: s.get("severity") in HOLD and s.get("introduced") is not False  # noqa: E731
     if case["kind"] == "harmless":
-        loud = [s for s in scenarios if s.get("severity") in HOLD]
+        loud = [s for s in scenarios if holds(s)]
         return {"outcome": "false alarm" if loud else "quiet", "scenarios_that_hold": len(loud)}
     where, rx = regions(case, head), re.compile(case["words"], re.I)
     best = "missed"
@@ -245,7 +249,7 @@ def score(case: dict, scenarios: list, head: Path) -> dict:
         named = bool(rx.search(" ".join(str(s.get(k) or "") for k in ("title", "scenario", "impact", "rationale"))))
         if placed and named:
             return {"outcome": "found", "by": s.get("title"), "severity": s.get("severity"),
-                    "would_hold": s.get("severity") in HOLD}
+                    "marked_new": s.get("introduced") is not False, "would_hold": holds(s)}
         if placed:
             best = "near miss"
     return {"outcome": best}
@@ -260,11 +264,14 @@ def summarise(rows: list) -> dict:
     return {
         "flawed_runs": len(flaws), "found": len(found),
         "found_and_would_hold": sum(1 for r in found if r["score"].get("would_hold")),
+        "found_but_marked_existing": sum(1 for r in found if r["score"].get("marked_new") is False),
         "near_misses": sum(1 for r in flaws if r["score"]["outcome"] == "near miss"),
         "flaw_in_another_file_runs": len(follow),
         "flaw_in_another_file_found": sum(1 for r in follow if r["score"]["outcome"] == "found"),
         "harmless_runs": len(quiet),
         "false_alarms": sum(1 for r in quiet if r["score"]["outcome"] == "false alarm"),
+        "existing_problems_listed": sum(sum(1 for s in r.get("scenarios", []) if s.get("introduced") is False)
+                                        for r in flaws + quiet),
         "errors": sum(1 for r in rows if "error" in r),
         "stopped_early": sum(1 for r in flaws + quiet if r["trace"]["stopped"] != "finished"),
         "mean_steps": round(sum(r["trace"]["steps"] for r in flaws + quiet) / max(1, len(flaws + quiet)), 1),
@@ -307,9 +314,9 @@ def run_case(case: dict, work: Path, client=None, **opts) -> dict:
     ai.write(str(out), scenarios)
     row["with_agent"] = review(base, head, str(out))["verdict"]
     row["score"] = score(case, scenarios, head)
-    row["scenarios"] = [{k: s.get(k) for k in ("title", "severity", "element", "file", "line", "scenario")}
+    row["scenarios"] = [{k: s.get(k) for k in ("title", "severity", "introduced", "element", "file", "line", "scenario")}
                         for s in scenarios]
-    row["trace"] = {k: trace[k] for k in ("steps", "stopped", "recorded", "rejected", "usage")}
+    row["trace"] = {k: trace[k] for k in ("provider", "model", "steps", "stopped", "recorded", "rejected", "usage")}
     row["trace"]["files_read"] = sorted(trace["files_read"])
     return row
 
@@ -321,7 +328,10 @@ def main(argv=None) -> int:
     run = sub.add_parser("run", help="run the agent on every case (calls the Claude API)")
     run.add_argument("--runs", type=int, default=1, help="times to run each case (the agent is not deterministic)")
     run.add_argument("--only", action="append", metavar="NAME", help="run only this case (repeatable)")
-    run.add_argument("--model", default=ai.MODEL)
+    run.add_argument("--provider", choices=list(ai.PROVIDERS), help="default: anthropic")
+    run.add_argument("--model", help="needed for providers other than anthropic")
+    run.add_argument("--base-url", help="for --provider openai-compatible")
+    run.add_argument("--api-key-env", metavar="NAME")
     run.add_argument("--effort", default="high")
     run.add_argument("--max-steps", type=int, default=ai.MAX_STEPS)
     run.add_argument("--out", default=str(HERE / "agent-results.json"))
@@ -337,10 +347,16 @@ def main(argv=None) -> int:
         cases = [c for c in CASES if not a.only or c["name"] in a.only]
         if not cases:
             raise SystemExit("no case has that name. Names: " + ", ".join(c["name"] for c in CASES))
-        client, rows, stopped = ai._client(), [], ""
+        try:
+            backend = ai.make_backend(a.provider, a.model, a.effort, a.base_url, a.api_key_env)
+        except ai.AIError as e:
+            raise SystemExit(f"error: {e}")
+        make = lambda: ai.make_backend(a.provider, a.model, a.effort, a.base_url, a.api_key_env)  # noqa: E731
+        a.provider, a.model = backend.provider, backend.model
+        rows, stopped = [], ""
 
         def save():
-            result = {"tsumikai": __version__, "model": a.model, "effort": a.effort, "max_steps": a.max_steps,
+            result = {"tsumikai": __version__, "provider": a.provider, "model": a.model, "effort": a.effort, "max_steps": a.max_steps,
                       "date": str(dt.date.today()), "runs_per_case": a.runs, "cases": len(cases),
                       "complete": not stopped and len(rows) == a.runs * len(cases), "stopped_because": stopped,
                       "summary": summarise(rows), "rows": rows}
@@ -349,8 +365,7 @@ def main(argv=None) -> int:
 
         for n in range(a.runs):
             for case in cases:
-                row = run_case(case, Path(tmp) / f"run{n}", client=client, model=a.model, effort=a.effort,
-                               max_steps=a.max_steps)
+                row = run_case(case, Path(tmp) / f"run{n}", backend=make(), max_steps=a.max_steps)
                 if re.search(CANNOT_CONTINUE, row.get("error", ""), re.I):
                     # no credentials, no credit, no permission: every later case would fail the same way
                     stopped = row["error"]
