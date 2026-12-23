@@ -196,6 +196,53 @@ defects, each with a test. Finding them was the reason to run this.
   version being reviewed.
 - **It is open source** (GPL-3.0), so every claim above can be checked.
 
+## A third test, for the optional agent
+
+The two tests above measure the rules. Version 0.6.0 adds an optional agent, `tsumikai hypothesize`,
+that reads the code and proposes threats the rules cannot see. It needs its own test, because the
+question is different: not "is the login check there?" but "does this change break a business rule
+while every check stays in place?"
+
+**This test has not been run yet.** The cases are written and committed; the results will be added
+here unchanged, whatever they are.
+
+What it will measure, on a small billing service written for the purpose
+([`agent/app`](agent/app)):
+
+- **12 flawed changes.** Each breaks a rule about money, invitations or data while the login,
+  permission and tenant checks stay where they were. Examples: a refund that no longer checks the
+  invoice was paid, an invitation any signed-in user can accept, a profile update that also writes
+  the caller's roles. The rules answer green on all 12, and the script checks that before every run.
+  In 6 of them the flaw is in a different file from the handler, so the agent has to go and look.
+- **6 harmless changes**, such as renaming a variable or moving a check into a helper. The right
+  answer is to say nothing serious.
+
+How a run is scored, from the agent's output alone:
+
+- A flaw is **found** when a scenario cites the code where the flaw is and its text names the right
+  problem. The right place for the wrong reason is a near miss.
+- A harmless change is a **false alarm** when the agent records a scenario at high or critical
+  severity, which is what would hold the change.
+
+What to keep in mind when the numbers arrive:
+
+- We wrote the agent's instructions and the cases. The cases were committed before the agent was run
+  on them, and its instructions were not changed afterwards, but the same people chose both.
+- The service is about 300 lines. A real codebase gives the agent far more to read and more ways to
+  go wrong.
+- The agent is not deterministic. `--runs N` repeats each case so the spread is visible.
+- Even a found flaw only asks for review. A person decides whether it is real.
+
+```bash
+pip install "tsumikai[ai]"
+python tsumikai/benchmark/agent_bench.py check     # no API calls: confirms the 18 cases are well formed
+python tsumikai/benchmark/agent_bench.py run --runs 3
+```
+
+`run` calls the Claude API once per case per run and costs money. It sends only the benchmark
+service's own code. Results are written to `agent-results.json`, with every scenario the agent
+recorded so that anyone can read them and disagree with the scoring.
+
 ## Run it yourself
 
 ```bash

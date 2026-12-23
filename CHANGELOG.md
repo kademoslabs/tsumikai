@@ -25,6 +25,9 @@ reviewer accepts can be promoted into the model. Decisions change only for a pol
 - A hypothesis with the same element and title as an accepted threat is not raised again. The agent
   is told which threats are already accepted.
 - The JSON decision has `accepted_threats`, and `impact.accepted_threats_affected`.
+- **A benchmark for the agent** (`benchmark/agent_bench.py`): 12 flawed changes the rules cannot
+  see and 6 harmless ones, on a small service written for the purpose, scored from the agent's
+  output. The cases are committed; it has not been run yet, so there are no results to report.
 
 - **`tsumikai hypothesize` is an agent.** It starts from the changed elements, then lists, reads and
   searches files in the revision under review to follow the code, and can compare with the code
@@ -54,7 +57,7 @@ reviewer accepts can be promoted into the model. Decisions change only for a pol
 
 - `tsumikai hypothesize` sends the source its agent reads to the Claude API, where it used to send
   only excerpts around the changed lines. It makes several API requests per run, not one.
-- A failed `hypothesize` run (no SDK, API error, declined request) exits with `3` and writes no file.
+- A failed `hypothesize` run (no SDK, no credentials, API error, declined request) exits with `3` and writes no file.
   It used to exit with `1`.
 
 ### Unchanged

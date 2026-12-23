@@ -312,6 +312,10 @@ def generate(result: dict, head, base=None, model: str = MODEL, client=None, max
                 thinking={"type": "adaptive"}, output_config={"effort": effort},
                 cache_control={"type": "ephemeral"})
         except Exception as e:
+            if isinstance(e, TypeError) and "authentication" in str(e):
+                # the SDK reports missing credentials this way, on the first request
+                raise AIError("no Anthropic credentials were found. Run `ant auth login`, or set "
+                              "ANTHROPIC_API_KEY") from e
             if type(e).__module__.split(".")[0] != "anthropic":
                 raise
             raise AIError(f"the Claude API request failed ({type(e).__name__}: {e})")

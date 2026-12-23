@@ -212,6 +212,24 @@ def test_cut_off_run_keeps_checked_scenarios_and_a_refusal_writes_nothing(change
         run(change, NS(stop_reason="refusal", content=[], usage=None))
 
 
+def test_missing_credentials_are_reported_not_raised(change, tmp_path, capsys, monkeypatch):
+    """The SDK raises a TypeError when it has no credentials. That must end as exit 3, not a traceback."""
+    class NoCredentials:
+        messages = property(lambda self: self)
+
+        def create(self, **kw):
+            raise TypeError('"Could not resolve authentication method. Expected one of api_key, auth_token"')
+
+    with pytest.raises(ai.AIError, match="no Anthropic credentials"):
+        ai.generate(change[2], DirTree(str(change[1])), client=NoCredentials())
+    base, head, _ = change
+    monkeypatch.setattr(ai, "_client", lambda: NoCredentials())
+    out = tmp_path / "h.json"
+    assert main(["hypothesize", "--repo", str(head), "--base-dir", str(base), "--out", str(out),
+                 "--today", "2026-06-01"]) == 3
+    assert not out.exists() and "ant auth login" in capsys.readouterr().err
+
+
 def test_no_changed_elements_means_no_api_call(change):
     base, head, _ = change
     r = check(base, base)

@@ -1,0 +1,6 @@
+version: 1
+gate:
+  block_at: high
+  review_at: high
+  existing_debt: advisory
+mandatory_controls: [CTL-TENANT-ISOLATION, CTL-AUTHZ]

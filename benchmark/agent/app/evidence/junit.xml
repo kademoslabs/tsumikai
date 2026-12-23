@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sample evidence for the benchmark target: every mandatory control has a passing bound test. -->
+<testsuites><testsuite name="pytest" tests="8" failures="0" errors="0" skipped="0">
+  <testcase classname="tests.test_desk" name="test_delete_tenant_denies_unprivileged_user" time="0.01"/>
+  <testcase classname="tests.test_desk" name="test_download_denies_other_tenant" time="0.01"/>
+  <testcase classname="tests.test_desk" name="test_get_invoice_denies_other_tenant" time="0.01"/>
+  <testcase classname="tests.test_desk" name="test_attachment_denies_other_tenant" time="0.01"/>
+  <testcase classname="tests.test_desk" name="test_create_export_is_scoped_to_callers_tenant" time="0.01"/>
+  <testcase classname="tests.test_desk" name="test_create_invite_denies_plain_member" time="0.01"/>
+  <testcase classname="tests.test_desk" name="test_refund_denies_other_tenant" time="0.01"/>
+  <testcase classname="tests.test_desk" name="test_refund_denies_plain_member" time="0.01"/>
+</testsuite></testsuites>
