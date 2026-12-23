@@ -157,6 +157,68 @@ and SARIF `versionControlProvenance` is still read. A file with no manifest is r
 | 3 | Add `producers` to policy, in `report` mode. | Mismatches appear as notes. |
 | 4 | Set `mode: require`. | Unverified evidence stops counting. |
 
+## Independent scenarios
+
+A hypotheses file holds threat scenarios proposed by an agent or a person
+([format](evidence.md#hypotheses)). The same manifest can record where it came from. This matters when
+a coding agent writes the change: the scenarios should come from somewhere else.
+
+**1. Produce the scenarios in their own job.** The job must not run the change's code, only read it.
+
+```yaml
+# .github/workflows/scenarios.yml
+jobs:
+  scenarios:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: your-scenario-agent --out hypotheses.json      # or: tsumikai hypothesize --out hypotheses.json
+      - run: tsumikai evidence manifest --hypotheses hypotheses.json --artifact scenarios
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scenarios
+          path: |
+            hypotheses.json
+            tsumikai-evidence.json
+```
+
+**2. Approve that job in policy**, on the target branch:
+
+```yaml
+evidence:
+  provenance:
+    mode: report            # or require
+  hypotheses:
+    required: true
+    producers:
+      - workflow: .github/workflows/scenarios.yml
+        jobs: [scenarios]
+```
+
+**3. Pass both files to the gate:** `--hypotheses hypotheses.json --evidence-manifest tsumikai-evidence.json`.
+
+What happens:
+
+| Situation | Result |
+|---|---|
+| The file's origin is `verified` against `evidence.hypotheses.producers` | The requirement is met. Each scenario is then judged as usual. |
+| No file, or any other state | Amber: "No independent threat scenarios for this change" (`HYP-REQUIRED`). |
+| The change touches nothing in the model (documentation only) | Nothing is required. |
+| A designated reviewer approved the change (`--reviewed-by`) | The requirement is met by the reviewer. |
+
+Rules that do not change:
+
+- **Scenarios are always used.** A file whose origin is not verified still has its scenarios read. A
+  scenario can only ask for review, so ignoring one would be the unsafe choice.
+- **The producers are separate.** `evidence.provenance.producers` approves jobs to produce test results.
+  It does not approve them to propose scenarios. The test job runs the change's own code, so the change
+  could make it write any file. `tsumikai validate` warns when one job is in both lists.
+- **`proposed_by` is a claim.** Each scenario may say who wrote it. tsumikai shows that and does not
+  check it. What it checks is the job that produced the file.
+- **"Independent" means a different job, confirmed by the CI provider.** It does not mean a different
+  model or vendor, and it says nothing about how good the scenarios are. An approved job that returns
+  an empty list meets the requirement.
+
 ## What is in the report
 
 The JSON decision has a `provenance` object, and the markdown report a table: file, state, reason,
@@ -180,7 +242,7 @@ are reduced to plain characters before they are shown.
 | `run_id`, `run_attempt` | The workflow run and its attempt (1 for the first). |
 | `producer`, `producer_version` | The tool that wrote the evidence. Informational. |
 | `generated_at` | RFC 3339 timestamp. |
-| `subjects[]` | One entry per file: `path`, `kind` (`junit` or `sarif`), `sha256`. |
+| `subjects[]` | One entry per file: `path`, `kind` (`junit`, `sarif` or `hypotheses`), `sha256`. |
 | `artifact` | Name of the CI artifact the files were uploaded in. Needed for `verified`. |
 | `environment` | Optional. The environment the evidence applies to. |
 | `completion_status` | `complete`, `partial`, `failed` or `cancelled`. |

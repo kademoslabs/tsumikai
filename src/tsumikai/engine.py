@@ -459,27 +459,42 @@ def _load_config(head, base, today: dt.date, environment: str | None, inputs_app
 
 
 def _provenance(cfg: Config, head_sha: str, junit_paths, sarif_paths, manifest_paths, provider, now,
-                changed: set | None, notes: list) -> dict:
+                changed: set | None, notes: list, hypotheses_path: str | None = None) -> dict:
     """Where each evidence file came from. Under `mode: require` only verified evidence is used; a
-    provider that cannot be asked is a run error, never a colour."""
-    exp = provenance.Expected.from_policy(cfg.policy, head_sha, cfg.environment, changed,
-                                          getattr(provider, "repository", None))
+    provider that cannot be asked is a run error, never a colour. A hypotheses file is checked against
+    its own approved producers, and its scenarios are used whatever the result."""
+    repo = getattr(provider, "repository", None)
+    exp = provenance.Expected.from_policy(cfg.policy, head_sha, cfg.environment, changed, repo)
     if exp.mode == "off":
         return {"mode": "off", "provider": None, "evidence": [], "manifests": []}
+    hyp_exp = provenance.Expected.for_hypotheses(cfg.policy, head_sha, cfg.environment, changed, repo)
     files = [(p, "junit") for p in junit_paths or []] + [(p, "sarif") for p in sarif_paths or []]
+    hyp_files = [(hypotheses_path, "hypotheses")] if hypotheses_path else []
     if now is None:
         now = (dt.datetime.now(dt.timezone.utc) if cfg.today == dt.date.today()
                else dt.datetime.combine(cfg.today, dt.time(12), dt.timezone.utc))
+
+    def both(prov_):
+        ev_manifests, hyp_manifests = provenance.split_manifests(manifest_paths)
+        s = provenance.assess(files, ev_manifests, exp, prov_, now)
+        if hyp_files or hyp_manifests:
+            h = provenance.assess(hyp_files, hyp_manifests, hyp_exp, prov_, now)
+            s["evidence"] += h["evidence"]
+            s["manifests"] += [m for m in h["manifests"] if m["path"] not in ev_manifests]
+        return s
+
+    must_ask = exp.mode == "require" or (cfg.policy["evidence"]["hypotheses"]["required"] and hyp_files)
     try:
         try:
-            section = provenance.assess(files, manifest_paths, exp, provider, now)
+            section = both(provider)
         except provenance.ProviderError as e:
-            if exp.mode == "require":
+            if must_ask:
                 raise RunError(f"evidence provenance could not be checked: {e} Policy requires verified "
-                               "evidence (evidence.provenance.mode: require), so there is no decision.") from e
+                               "evidence (evidence.provenance.mode: require, or evidence.hypotheses.required), "
+                               "so there is no decision.") from e
             notes.append(f"Evidence provenance could not be checked with the CI provider ({e}); evidence is "
                          "reported as unverified.")
-            section = provenance.assess(files, manifest_paths, exp, None, now)
+            section = both(None)
             section["provider"] = None
     except OSError as e:
         raise RunError(f"evidence manifest could not be read ({e}). A missing input cannot be treated as "
@@ -488,7 +503,11 @@ def _provenance(cfg: Config, head_sha: str, junit_paths, sarif_paths, manifest_p
         if m["state"] in ("unsupported", "ambiguous"):
             notes.append(f"Evidence manifest {m['path']}: {m['reason']}.")
     for r in section["evidence"]:
-        if exp.mode == "require" and r["state"] != "verified":
+        if r["kind"] == "hypotheses":
+            if r["state"] not in ("verified", "unverified"):
+                notes.append(f"Hypotheses file {r['file']} has provenance `{r['state']}` ({r['reason']}). Its "
+                             "scenarios are still used: a scenario can only ask for review.")
+        elif exp.mode == "require" and r["state"] != "verified":
             what = "is not used" if r["kind"] == "junit" or r["state"] != "unverified" else \
                 "cannot block without triage"
             notes.append(f"Evidence file {r['file']} {what}: provenance is `{r['state']}` ({r['reason']}). "
@@ -547,16 +566,30 @@ def _sarif(path: str, head_sha: str, changed: set, cfg: Config, notes: list, can
     return out
 
 
-def _hypotheses(path: str, changed_elements: dict, cfg: Config) -> list:
-    """Scenarios proposed by an AI or a person. They can ask for review; they can never fail the gate."""
+def _hypotheses(path: str, changed_elements: dict, cfg: Config, record: dict | None = None) -> list:
+    """Scenarios proposed by an AI or a person. They can ask for review; they can never fail the gate.
+    `proposed_by` is what the file says about its author. `record` is the file's provenance: who
+    produced it, as far as that could be checked."""
     out = []
+    if record and record.get("manifest"):
+        origin = Evidence("observed" if record["state"] == "verified" else "unknown",
+                          f"the file was produced by job `{record['job']}` in {record['workflow']}, run "
+                          f"{record['run_id']} (provenance: {record['state']}"
+                          + (f", {record['reason']}" if record["reason"] else "") + ")", path)
+    else:
+        origin = Evidence("unknown", "where the file was produced is not established: no evidence manifest "
+                          "lists it", path)
     for h in json.load(open(path)):
         eid, rid = h["element"], "HYP-" + re.sub(r"\W+", "-", h["title"].lower())[:40]
         sev = h.get("severity") if h.get("severity") in ("low", "medium", "high", "critical") else "medium"
+        who = provenance.clean(h["proposed_by"], 80) if h.get("proposed_by") else ""
         t = Threat(rid, h.get("stride") or ["Unclassified"], h["title"], eid, h.get("file", ""), h.get("line", 0),
                    h.get("scenario", ""), h.get("impact", ""), sev, h.get("control", ""),
                    "hypothesis", "hypothesis",
-                   [Evidence("inferred", h.get("rationale", "proposed scenario, not verified"), h.get("source", path))],
+                   [Evidence("inferred", h.get("rationale", "proposed scenario, not verified"), h.get("source", path)),
+                    Evidence("unknown", f"proposed by {who}, as the file states; this is not checked" if who
+                             else "the file does not say who proposed this scenario", path),
+                    origin],
                    fingerprint(cfg.name, eid, rid))
         t.change = "new" if eid in changed_elements else "existing"
         out.append(t)
@@ -722,7 +755,7 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
     hf, bf = head.files(), (base.files() if base is not None else {})
     changed = sorted(p for p in set(hf) | set(bf) if hf.get(p) != bf.get(p))
     prov = _provenance(cfg, head_sha, junit_paths, sarif_paths, manifest_paths, provider, now,
-                       set(changed) if base is not None else None, notes)
+                       set(changed) if base is not None else None, notes, hypotheses_path)
     counted = [p for p in junit_paths or [] if provenance.credited(prov, p)]
     cfg.evidence_withheld = len(junit_paths or []) - len(counted)
     junit = Junit(counted, head_sha, cfg.policy["evidence"]["require_revision"], notes) if junit_paths else None
@@ -917,9 +950,37 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
         for t in _sarif(sp, head_sha, set(changed) if B else set(hf), cfg, notes,
                         can_block=prov["mode"] != "require" or state == "verified"):
             threats[t.fingerprint] = t
+    hyp_record = next((e for e in prov["evidence"] if e["kind"] == "hypotheses"), None)
+    proposers = set()
     if hypotheses_path:
-        for t in _hypotheses(hypotheses_path, diff, cfg):
+        for h in json.load(open(hypotheses_path)):
+            proposers.add(provenance.clean(h.get("proposed_by"), 80) if h.get("proposed_by") else "not stated")
+        for t in _hypotheses(hypotheses_path, diff, cfg, hyp_record):
             threats[t.fingerprint] = t
+    hyp_policy = cfg.policy["evidence"]["hypotheses"]
+    hyp_state = hyp_record["state"] if hyp_record else None
+    hyp_out = {"required": bool(hyp_policy["required"]), "file": hypotheses_path, "provenance": hyp_state,
+               "proposed_by": sorted(proposers), "satisfied": hyp_state == "verified"}
+    if hyp_policy["required"] and (diff or removed) and hyp_state != "verified":
+        if not hypotheses_path:
+            why = "no hypotheses file was supplied (--hypotheses)"
+        elif hyp_record is None:
+            why = "the origin of the hypotheses file was not checked (evidence.provenance.mode is off)"
+        else:
+            why = (f"the hypotheses file {hypotheses_path} has provenance `{hyp_state}`"
+                   + (f" ({hyp_record['reason']})" if hyp_record["reason"] else ""))
+        if reviewed_by:
+            notes.append(f"Policy requires an independent scenario pass and {why}. Reviewed by {reviewed_by}, "
+                         "so the change is not held for it.")
+        else:
+            gate_items.append({
+                "level": "review", "fingerprint": "", "rule": "HYP-REQUIRED",
+                "title": "No independent threat scenarios for this change",
+                "reason": f"policy requires a scenario pass by an approved producer "
+                          f"(evidence.hypotheses.required), and {why}",
+                "clears": "The approved scenario job runs for this revision and its hypotheses file is passed "
+                          "with --hypotheses, with the evidence manifest that lists it; or a designated "
+                          "reviewer looks at the change and the pipeline passes --reviewed-by."})
 
     # ---- Q3 + Q4: remediation, exceptions, decision -------------------------
     expired = []
@@ -1287,6 +1348,7 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
                             "manifests": manifest_paths or [],
                             "hypotheses": hypotheses_path, "reviewed_by": reviewed_by},
         "provenance": prov,
+        "hypotheses": hyp_out,
         "gate_items": sorted(gate_items, key=lambda g: g["level"]),
         "model_diff": [{"id": el.id, "kind": el.kind, "change": diff[el.id], "file": el.file, "line": el.line,
                         "facts": [{"fact": f, "state": s} for f, s in el.facts]} for el in touched]

@@ -99,7 +99,7 @@ def generate(result: dict, head, model: str = MODEL, client=None) -> list:
                     "stride": [s for s in h.stride if s in STRIDE] or ["Unclassified"],
                     "severity": h.severity if h.severity in ("low", "medium", "high", "critical") else "medium",
                     "scenario": h.scenario, "impact": h.impact, "rationale": h.rationale,
-                    "source": f"AI hypothesis ({model})"})
+                    "source": f"AI hypothesis ({model})", "proposed_by": f"tsumikai hypothesize ({model})"})
     return out
 
 

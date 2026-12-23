@@ -34,6 +34,19 @@ GATE = {
 FP = re.compile(r"^TSM-[0-9A-Fa-f]{12}$")
 
 
+def _producers(err: list, file: str, field: str, producers: list) -> None:
+    for i, x in enumerate(producers):
+        g = f"{field}.producers[{i}]"
+        if not isinstance(x, dict) or not isinstance(x.get("workflow"), str) or not x.get("workflow"):
+            err.append((file, g + ".workflow", "missing: the path of the workflow that produces it"))
+            continue
+        for k in sorted(set(x) - {"workflow", "jobs"}):
+            err.append((file, f"{g}.{k}", "unknown setting (misspelt? it would be ignored)"))
+        jobs = x.get("jobs") or []
+        if not isinstance(jobs, list) or not all(isinstance(j, str) and j for j in jobs):
+            err.append((file, g + ".jobs", "must be a list of job names"))
+
+
 def check(cfg: Config) -> tuple[list, list]:
     """Returns (errors, warnings); each item is (file, field, message)."""
     err, warn = [], []
@@ -249,19 +262,38 @@ def check(cfg: Config) -> tuple[list, list]:
         if not isinstance(producers, list):
             err.append((P, f + ".producers", "must be a list of {workflow, jobs}"))
             producers = []
-        for i, x in enumerate(producers):
-            g = f"{f}.producers[{i}]"
-            if not isinstance(x, dict) or not isinstance(x.get("workflow"), str) or not x.get("workflow"):
-                err.append((P, g + ".workflow", "missing: the path of the workflow that produces evidence"))
-                continue
-            for k in sorted(set(x) - {"workflow", "jobs"}):
-                err.append((P, f"{g}.{k}", "unknown setting (misspelt? it would be ignored)"))
-            jobs = x.get("jobs") or []
-            if not isinstance(jobs, list) or not all(isinstance(j, str) and j for j in jobs):
-                err.append((P, g + ".jobs", "must be a list of job names"))
+        _producers(err, P, f, producers)
         if prov.get("mode") == "require" and not producers:
             err.append((P, f + ".producers", "empty: with mode `require` no evidence could ever be verified. "
                         "Name the workflow and jobs that produce it"))
+
+    hyp = (p.get("evidence") or {}).get("hypotheses") if isinstance(p.get("evidence"), dict) else None
+    if hyp is not None and not isinstance(hyp, dict):
+        err.append((P, "evidence.hypotheses", "must be a mapping"))
+    elif hyp:
+        f = "evidence.hypotheses"
+        for k in sorted(set(hyp) - {"required", "producers"}):
+            err.append((P, f"{f}.{k}", "unknown setting (misspelt? it would be ignored)"))
+        enum(P, f + ".required", hyp.get("required"), [True, False])
+        producers = hyp.get("producers") or []
+        if not isinstance(producers, list):
+            err.append((P, f + ".producers", "must be a list of {workflow, jobs}"))
+            producers = []
+        _producers(err, P, f, producers)
+        if hyp.get("required") is True:
+            if not producers:
+                err.append((P, f + ".producers", "empty: with `required: true` no hypotheses file could ever be "
+                            "verified. Name the workflow and job that propose scenarios"))
+            if isinstance(prov, dict) and prov.get("mode") in ("off", False):
+                err.append((P, f + ".required", "needs evidence.provenance.mode `report` or `require`: with "
+                            "`off` the origin of a hypotheses file is never checked"))
+            evidence_jobs = {(x.get("workflow"), j) for x in (prov or {}).get("producers") or []
+                             if isinstance(x, dict) for j in (x.get("jobs") or [""])} if isinstance(prov, dict) else set()
+            for x in producers:
+                if isinstance(x, dict) and any((x.get("workflow"), j) in evidence_jobs for j in (x.get("jobs") or [""])):
+                    warn.append((P, f + ".producers", f"`{x.get('workflow')}` names a job that also produces "
+                                 "test evidence. A job that runs the change's own code is not an independent "
+                                 "source of scenarios"))
 
     # ---- exceptions and baseline
     E, B = f"{DIR}/exceptions.yaml", f"{DIR}/baseline.yaml"

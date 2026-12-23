@@ -21,8 +21,8 @@ Commands, exit codes, configuration, threat rules and the JSON output.
 | `tsumikai doctor [--repo DIR]` | Readiness check: git history, comparison target, `.tsumikai/` validity, what can and cannot be analysed, which required control tests are bound. Exits 1 if it finds a problem. Never gates. |
 | `tsumikai explain <TSM-ID>` | One threat: why it was raised, the evidence considered, the bound tests, and what clears it. A unique prefix of the ID is enough. |
 | `tsumikai coverage` | Files analysed and not analysed, each element's controls with their status, categories ruled out and why, and every bound test. |
-| `tsumikai evidence manifest --junit FILE…` | Run in the job that produced the evidence: write `tsumikai-evidence.json`, the [evidence manifest](provenance.md). Flags: `--findings`, `--out`, `--job`, `--artifact`, `--status`, `--environment`, `--producer`, and overrides for values read from the CI environment. |
-| `tsumikai evidence verify --manifest FILE…` | Check evidence files against their manifests without running the gate. Exit 0 every file verified, 1 otherwise, 3 the CI provider could not be asked. Flags: `--junit`, `--findings`, `--repository`, `--revision`, `--workflow`, `--job`, `--max-age-hours`, `--format json`. |
+| `tsumikai evidence manifest --junit FILE…` | Run in the job that produced the evidence: write `tsumikai-evidence.json`, the [evidence manifest](provenance.md). Flags: `--findings`, `--hypotheses`, `--out`, `--job`, `--artifact`, `--status`, `--environment`, `--producer`, and overrides for values read from the CI environment. |
+| `tsumikai evidence verify --manifest FILE…` | Check evidence files against their manifests without running the gate. Exit 0 every file verified, 1 otherwise, 3 the CI provider could not be asked. Flags: `--junit`, `--findings`, `--hypotheses`, `--repository`, `--revision`, `--workflow`, `--job`, `--max-age-hours`, `--format json`. |
 | `tsumikai validate [--repo DIR]` | Check the `.tsumikai/` files in the working tree. Exits 1 if there are errors. |
 | `tsumikai controls [ID] [--repo DIR]` | List the control catalogue, including controls the repository's model defines, or show one control. |
 | `tsumikai story [--control ID]…` | Print security acceptance criteria for story refinement. |
@@ -130,6 +130,8 @@ rather than fall back to a default.
 | `evidence.provenance.mode` | `report` | `off` \| `report` \| `require`. With `require`, only evidence a CI provider confirmed is used. See [Evidence provenance](provenance.md). |
 | `evidence.provenance.repository` | the CI job's repository | `owner/name` that evidence must come from. |
 | `evidence.provenance.producers` | `[]` | Approved producers: a list of `{workflow, jobs}`. Every job listed must have produced complete evidence. Required with `require`. |
+| `evidence.hypotheses.required` | `false` | `true` holds a change to the model for review unless a hypotheses file from an approved job is supplied and verified. See [Independent scenarios](provenance.md#independent-scenarios). |
+| `evidence.hypotheses.producers` | `[]` | Jobs approved to propose scenarios: a list of `{workflow, jobs}`. Separate from the producers of test evidence. Required with `required: true`. |
 | `evidence.provenance.max_age_hours` | `24` | Evidence older than this is `expired`. |
 | `external_findings.trusted` | `[]` | `"tool/rule"` globs whose findings may block without triage. |
 
@@ -190,6 +192,7 @@ For each route the report lists every category, either as a threat or with the r
 | `GHA-WRITE-ALL` | The workflow token has write-all permissions. |
 | `GHA-UNPINNED-ACTION` | A third-party action is referenced by a mutable tag. |
 | `HYP-…` | A hypothesis supplied with `--hypotheses`. |
+| `HYP-REQUIRED` | Policy requires scenarios from an approved job, and none were supplied or their origin is not verified. |
 
 Scanner findings from `--findings` appear as `EXT-<tool>-<rule>`. Severity comes from the SARIF
 `security-severity` score where present, otherwise from the result level.
@@ -225,6 +228,7 @@ Written by `--json FILE` or `--format json`. `schema_version` is `2`.
 | `inputs` | `read_from`, and `proposed_not_applied`: `.tsumikai/` files the change edits. |
 | `evidence_inputs` | The JUnit, plan, SARIF, manifest and hypotheses files and attestations supplied. |
 | `provenance` | `mode`, `provider` (who confirmed, or `null`), `evidence[]` (per file: `file`, `kind`, `state`, `reason`, `manifest`, `repository`, `workflow`, `job`, `run_id`, `run_attempt`, `digest`, `observed_by`) and `manifests[]` (`path`, `state`, `reason`). States are listed in [Evidence provenance](provenance.md#the-states). |
+| `hypotheses` | `required` (policy), `file`, `provenance` (the file's state, or `null`), `proposed_by` (what the scenarios say about their author; not checked), `satisfied` (the file's origin is verified). |
 | `gate_items[]` | Each reason for amber or red: `level` (`block` or `review`), `fingerprint`, `control`, `rule`, `element`, `title`, `reason`, `clears`. |
 | `impact` | For a change review: `files_changed`, `routes_added`, `routes_changed_directly`, `routes_affected_indirectly` (each with `via`, the changed functions it reaches), `routes_removed`, `other_elements_changed`, `invariants_affected`, and the `controls_*` counts. `null` in a full review. |
 | `architecture` | When components, flows or boundaries are declared: counts, `direct_components`, `upstream_components`, `downstream_components`, `indirect_components` (with `direction`, `hops` and `via`), `flows_affected`, added/removed/changed `flows_*` and `components_*`, `flows_detached` (still declared, endpoint component gone), `declared` (the graph itself: `components`, `flows` with `crosses`, `boundaries`), `boundaries_*` and `boundaries_crossed`, `invariants`, `controls_to_reassess`, `unresolved_assumptions`, `cycles`, `unmapped_files`. Also present as `impact.architecture` for a change review. |

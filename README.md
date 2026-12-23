@@ -301,6 +301,10 @@ elements, and `tsumikai check --hypotheses h.json` feeds them to the gate as hyp
 `pip install "tsumikai[ai]"` and Anthropic credentials. It **sends excerpts of the changed source files
 to the Claude API**, so it runs only when you invoke it.
 
+Scenarios can come from any agent or person. Policy can require that they come from a separate,
+approved CI job, so the agent that wrote a change is not the only one asked what could go wrong with
+it. [Details](docs/provenance.md#independent-scenarios)
+
 ## Documentation
 
 | I want to… | Read |

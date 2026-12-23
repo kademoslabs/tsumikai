@@ -23,7 +23,7 @@ A manifest (schema_version 1) is a JSON object:
   producer           the tool that wrote the evidence, e.g. pytest (informational)
   producer_version   informational
   generated_at       RFC 3339 timestamp
-  subjects           [{path, kind: junit | sarif, sha256}]
+  subjects           [{path, kind: junit | sarif | hypotheses, sha256}]
   artifact           name of the CI artifact that carries the subjects (optional; needed for a provider
                      to observe their digests)
   environment        the environment the evidence applies to (optional)
@@ -46,6 +46,12 @@ A manifest (schema_version 1) is a JSON object:
 
 Only `verified` evidence gets credit when policy says `mode: require`. Provenance says where a result
 came from. It does not say the test or the scanner finding is right.
+
+A hypotheses file (proposed threat scenarios) is a subject like any other, with two differences. Its
+approved producers are listed separately (`evidence.hypotheses.producers`), because the job that runs the
+change's own tests is not an independent source of scenarios. And its scenarios are used whatever its
+state: a scenario can only ask for review, so dropping one would be the unsafe direction. What the state
+decides is whether the file counts as the independent scenario pass that policy may require.
 """
 from __future__ import annotations
 
@@ -67,7 +73,7 @@ STATES = ("verified", "unverified", "revision_mismatch", "repository_mismatch", 
           "integrity_failure", "incomplete", "expired", "unsupported", "ambiguous")
 MODES = ("off", "report", "require")
 COMPLETION = ("complete", "partial", "failed", "cancelled")
-KINDS = ("junit", "sarif")
+KINDS = ("junit", "sarif", "hypotheses")
 REQUIRED = ("repository_id", "revision", "workflow_id", "job_id", "run_id", "run_attempt", "generated_at",
             "subjects", "completion_status")
 DEFAULT_MANIFEST = "tsumikai-evidence.json"
@@ -121,6 +127,7 @@ class Expected:
     revision: str = ""
     environment: str | None = None
     changed: set | None = None    # files this change edits; None when there is no base to compare with
+    producers_setting: str = "evidence.provenance.producers"
 
     @classmethod
     def from_policy(cls, policy: dict, revision: str = "", environment: str | None = None,
@@ -131,6 +138,17 @@ class Expected:
         mode = "off" if p.get("mode") is False else p.get("mode") or "report"    # YAML reads `off` as false
         return cls(mode, p.get("repository") or repository, producers,
                    p.get("max_age_hours"), revision, environment, changed)
+
+    @classmethod
+    def for_hypotheses(cls, policy: dict, revision: str = "", environment: str | None = None,
+                       changed: set | None = None, repository: str | None = None) -> "Expected":
+        """The same checks, against the producers approved to propose threat scenarios."""
+        exp = cls.from_policy(policy, revision, environment, changed, repository)
+        h = (policy.get("evidence") or {}).get("hypotheses") or {}
+        exp.producers = [{"workflow": str(x.get("workflow") or ""), "jobs": [str(j) for j in x.get("jobs") or []]}
+                         for x in h.get("producers") or [] if isinstance(x, dict)]
+        exp.producers_setting = "evidence.hypotheses.producers"
+        return exp
 
     def producer_for(self, workflow: str, job: str) -> dict | None:
         for p in self.producers:
@@ -331,6 +349,20 @@ def load_manifest(path: str) -> dict:
     return m
 
 
+def split_manifests(paths: list) -> tuple:
+    """(manifests for test and scanner evidence, manifests for hypotheses files). The two are checked
+    against different approved producers. A manifest that lists both kinds is checked against both; one
+    that cannot be read is reported with the evidence."""
+    evidence, hypotheses = [], []
+    for p in paths or []:
+        kinds = {str(s.get("kind")) for s in _subjects(load_manifest(p))}
+        if "hypotheses" in kinds:
+            hypotheses.append(p)
+        if kinds != {"hypotheses"}:
+            evidence.append(p)
+    return evidence, hypotheses
+
+
 def _subjects(m: dict) -> list:
     s = m["data"].get("subjects")
     return [x for x in s if isinstance(x, dict)] if isinstance(s, list) else []
@@ -395,7 +427,7 @@ def _manifest_state(m: dict, exp: Expected, obs: Observed | None, now: dt.dateti
             return "expired", f"produced {age:.0f} hours ago; policy allows {exp.max_age_hours:g}", True
     # 8 was any of this observed?
     if not exp.producers:
-        return "unverified", "policy names no approved producers (evidence.provenance.producers)", True
+        return "unverified", f"policy names no approved producers ({exp.producers_setting})", True
     if obs is None:
         return "unverified", "the manifest is self-declared: no CI provider confirmed it", True
     return "verified", f"confirmed by {obs.provider}", True

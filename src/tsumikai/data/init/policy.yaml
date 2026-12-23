@@ -38,5 +38,12 @@ evidence:
     #   - workflow: .github/workflows/ci.yml
     #     jobs: [test]
     max_age_hours: 24
+  # Proposed threat scenarios (--hypotheses). required: true holds a change to the model for review
+  # unless a hypotheses file from one of these jobs is supplied and its origin is verified.
+  hypotheses:
+    required: false
+    # producers:
+    #   - workflow: .github/workflows/scenarios.yml
+    #     jobs: [scenarios]
 external_findings:
   trusted: []               # "tool/rule" globs whose findings may block without triage, e.g. ["semgrep/sql-injection*"]

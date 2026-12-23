@@ -141,6 +141,11 @@ The file is a JSON list:
 
 `element` and `title` are required. `severity` defaults to `medium`.
 
+Add `"proposed_by": "name of the agent or person"` to say who wrote a scenario. It is shown with the
+scenario and marked as a claim: nothing checks it. To record which job actually produced the file, and
+to require that it was not the change's own author, see
+[Independent scenarios](provenance.md#independent-scenarios).
+
 ## What evidence cannot show
 
 - Static analysis shows that a control is **applied**, not that its logic is right. That is what the

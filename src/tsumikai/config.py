@@ -30,6 +30,9 @@ DEFAULT_POLICY = {
         # Where evidence came from (docs/provenance.md). mode: off | report (diagnostics only) | require
         # (only evidence a CI provider confirmed gets credit).
         "provenance": {"mode": "report", "repository": None, "producers": [], "max_age_hours": 24},
+        # Proposed threat scenarios (--hypotheses). required: a change to the model is held for review
+        # unless a hypotheses file is supplied whose provenance is verified against these producers.
+        "hypotheses": {"required": False, "producers": []},
     },
     "external_findings": {"trusted": []},      # "tool/rule" globs whose findings may block without human triage
     "mandatory_controls": ["CTL-TENANT-ISOLATION", "CTL-OBJECT-OWNERSHIP", "CTL-AUTHZ", "CTL-DATA-EXPOSURE"],

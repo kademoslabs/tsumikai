@@ -514,8 +514,12 @@ def markdown(r: dict) -> str:
             o.append(f"| `{_cell(e['file'])}` | **{e['state']}** | {producer} | {run} | "
                      f"{('`' + e['digest'] + '`') if e['digest'] else ''} | {_cell(e['reason'])} |")
         o += ["", ("Only `verified` evidence is used." if p["mode"] == "require" else
+                   "Provenance is reported and does not change this decision, except that policy requires "
+                   "scenarios from an approved job." if (r.get("hypotheses") or {}).get("required") else
                    "Provenance is reported and does not change this decision.")
-              + " Provenance shows where a result came from, not that the test or finding is right.",
+              + " Provenance shows where a result came from, not that the test or finding is right."
+              + (" Scenarios from a hypotheses file are used whatever its state."
+                 if any(e["kind"] == "hypotheses" for e in p["evidence"]) else ""),
               "", "</details>"]
     if r["ctm"]["checklist"]:
         o += ["", "<details><summary>Continuous threat modelling checklist triggered by this change</summary>", ""]
