@@ -98,18 +98,48 @@ The agent proposes; a person accepts; a test proves. The agent never edits the m
 ## The built-in scenario agent
 
 `tsumikai hypothesize` is a built-in agent for this job. It is optional, it is the only command that
-sends source code to a model, and it runs only when you call it.
+sends source code to a model, and it runs only when you call it. You choose whose model that is.
 
 ```bash
+export ANTHROPIC_API_KEY=...          # or another provider, below
 pip install "tsumikai[ai]"
 tsumikai hypothesize --base origin/main --out hypotheses.json --trace agent-trace.json
 tsumikai check --base origin/main --hypotheses hypotheses.json
 ```
 
-**What it does.** It is given the elements the change touched, the facts tsumikai found about them and
-the threats the rules already raised. It then explores on its own: it follows a handler into the
-functions it calls, looks for other callers, and compares with the code before the change. It records
-a scenario when the code supports one, and stops when it has nothing to add.
+**What it does.** It is shown what the change did, line by line, with removed lines marked. It is also
+given the elements the change touched, the facts tsumikai found about them and the threats the rules
+already raised. It then explores on its own: it follows a handler into the functions it calls, looks
+for other callers, and compares with the code before the change. It records a scenario when the code
+supports one, and stops when it has nothing to add.
+
+**New or already there.** For each scenario the agent says whether this change introduced it.
+
+| The agent says | What tsumikai does |
+|---|---|
+| The change introduced it | It must cite a line in or next to changed code, or it is rejected. It can hold the change (amber). |
+| The code already allowed it | It is listed as an existing problem. It does not hold the change, unless policy `existing_debt` is `gate` or `baseline-only`. |
+
+The second kind still matters. Promote it into the model if a reviewer agrees it is real. tsumikai
+checks where a "new" scenario points. It does not check that the agent's judgement is right.
+
+**Which model runs it.** Any model that supports tool calling. Nothing ties the agent to one company.
+
+| Provider | Flags | Key |
+|---|---|---|
+| Anthropic (default) | none, or `--model ID` | `ANTHROPIC_API_KEY`; needs `pip install "tsumikai[ai]"` |
+| OpenAI | `--provider openai --model ID` | `OPENAI_API_KEY` |
+| Google Gemini | `--provider gemini --model ID` | `GEMINI_API_KEY` |
+| Anything with an OpenAI-style API | `--base-url URL --model ID` | `OPENAI_API_KEY`, or name another with `--api-key-env`; none needed for a local server |
+
+The last row covers hosted services that offer an OpenAI-compatible address, such as Mistral, Groq
+and OpenRouter, and local servers such as Ollama, vLLM and LM Studio. With a local server no source code leaves your network.
+`TSUMIKAI_AI_PROVIDER`, `TSUMIKAI_AI_MODEL` and `TSUMIKAI_AI_BASE_URL` set the same things in CI.
+Only the Anthropic path needs an extra package. `--effort` applies to Anthropic only.
+
+We have run the agent only with Claude. The other providers are tested against a local stand-in
+server, not against the real services. A weaker model will find less and follow the rules less
+reliably; the checks on what it records are the same for every model.
 
 **What it can do.** Four things, and nothing else:
 
@@ -149,6 +179,10 @@ Keep it as a CI artifact so a reviewer can see how far the agent looked.
 - Two runs on the same change can give different scenarios.
 - It costs API tokens on every run. The trace shows how many.
 - Any other agent can do this job. tsumikai only needs the JSON file.
+- In our [first test](../benchmark/README.md#a-third-test-for-the-optional-agent) it found 10 of 12
+  planted flaws. It also raised a serious scenario on 5 of 6 harmless changes, each about a real
+  weakness that was already there. Marking scenarios as new or already there was added in answer to
+  that. The test has not been re-run since, so run the agent as advisory until it has.
 
 ## Limits
 

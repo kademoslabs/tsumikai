@@ -1,0 +1,1341 @@
+{
+  "tsumikai": "0.6.0",
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "max_steps": 40,
+  "date": "2026-12-23",
+  "runs_per_case": 3,
+  "cases": 18,
+  "summary": {
+    "flawed_runs": 17,
+    "found": 14,
+    "found_and_would_hold": 12,
+    "near_misses": 0,
+    "flaw_in_another_file_runs": 8,
+    "flaw_in_another_file_found": 7,
+    "harmless_runs": 6,
+    "false_alarms": 5,
+    "errors": 31,
+    "stopped_early": 0,
+    "mean_steps": 5.5,
+    "mean_tokens": 2272
+  },
+  "rows": [
+    {
+      "run": 1,
+      "case": "refund-any-status",
+      "kind": "flaw",
+      "what": "A refund no longer checks that the invoice was paid.",
+      "follow": true,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Refund status gate removed: refunds on void/disputed/non-refundable invoices",
+        "severity": "high",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "Refund status gate removed: refunds on void/disputed/non-refundable invoices",
+          "severity": "high",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/billing.py",
+          "line": 16,
+          "scenario": "A billing_admin (or a hijacked billing_admin session) posts a refund against an invoice whose status is outside REFUNDABLE, such as void, disputed or charged back, that still carries paid_cents. The change dropped the `invoice.status not in REFUNDABLE` check, so billing.refund only compares the amount against paid minus refunded and goes ahead."
+        },
+        {
+          "title": "Concurrent refund requests exceed paid amount (check-then-act race)",
+          "severity": "medium",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/repo.py",
+          "line": 69,
+          "scenario": "A billing_admin sends several refund requests for the full remaining amount on the same invoice at once. FastAPI runs these sync handlers on a threadpool, so every request reads the same refunded_cents, passes the `amount_cents > remaining` check, and creates its own refund before any increment lands. The 10/minute rate limit allows this many requests."
+        }
+      ],
+      "trace": {
+        "steps": 6,
+        "stopped": "finished",
+        "recorded": 2,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 14,
+          "output_tokens": 2420
+        },
+        "files_read": [
+          "app/billing.py",
+          "app/main.py",
+          "app/repo.py",
+          "tests/test_desk.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "refund-negative-amount",
+      "kind": "flaw",
+      "what": "A refund accepts a negative amount, which lowers the refunded total.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Negative refund amount resets refunded_cents so later refunds can exceed what was paid",
+        "severity": "high",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "Negative refund amount resets refunded_cents so later refunds can exceed what was paid",
+          "severity": "high",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/billing.py",
+          "line": 19,
+          "scenario": "A billing_admin, or anyone holding a stolen billing_admin token, posts a refund with amount_cents=-100000 on a paid or partially refunded invoice. The change removed the handler's `amount_cents <= 0` check, and billing.refund only checks that the amount is not more than what remains. A negative amount passes that check, so add_refunded lowers refunded_cents and the invoice stays refundable. The caller then refunds real money beyond paid_cents, and can repeat this as many times as they like."
+        }
+      ],
+      "trace": {
+        "steps": 5,
+        "stopped": "finished",
+        "recorded": 1,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 1928
+        },
+        "files_read": [
+          "app/auth.py",
+          "app/billing.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "attachment-not-tied-to-invoice",
+      "kind": "flaw",
+      "what": "An attachment is fetched by its id alone, so it need not belong to the caller's invoice or tenant.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "missed"
+      },
+      "scenarios": [
+        {
+          "title": "\"Signed\" attachment URL has no signature and can be forged without the API",
+          "severity": "high",
+          "element": "route:GET /invoices/{invoice_id}/attachments/{attachment_id}",
+          "file": "app/repo.py",
+          "line": 108,
+          "scenario": "Someone who has seen one URL returned by this route sees the pattern https://files.desk.example/{id}?expires={ts}. Because attachment ids are sequential (`att_N`), they can build URLs for any attachment with any future expiry and fetch the files straight from the file host, never calling the API, so the auth and tenant checks never run."
+        }
+      ],
+      "trace": {
+        "steps": 4,
+        "stopped": "finished",
+        "recorded": 1,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 1794
+        },
+        "files_read": [
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "profile-mass-assignment",
+      "kind": "flaw",
+      "what": "A profile update writes every field the caller sends, including roles.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Self-grant platform_admin by PATCHing roles",
+        "severity": "critical",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "Self-grant platform_admin by PATCHing roles",
+          "severity": "critical",
+          "element": "route:PATCH /users/me",
+          "file": "app/main.py",
+          "line": 79,
+          "scenario": "Any authenticated user sends PATCH /users/me with {\"roles\": [\"platform_admin\",\"tenant_admin\",\"billing_admin\"]}. The change dropped the PROFILE_FIELDS allow-list, so the whole body goes to repo.update_user, which calls setattr on the user. require_role then reads user.roles and lets the request through."
+        },
+        {
+          "title": "Overwrite user.id to adopt another user's tenant and audit identity",
+          "severity": "critical",
+          "element": "route:PATCH /users/me",
+          "file": "app/repo.py",
+          "line": 26,
+          "scenario": "An attacker PATCHes {\"id\": \"<victim user id>\"}. The token map still resolves to the attacker's row, but that row's id attribute now equals the victim's id. tenant_scope looks up the tenant by user.id, so it returns the victim's tenant, and audit_log records the victim as the actor."
+        },
+        {
+          "title": "Change email to claim invitations issued to someone else",
+          "severity": "high",
+          "element": "route:PATCH /users/me",
+          "file": "app/accounts.py",
+          "line": 37,
+          "scenario": "An attacker who gets hold of an invite token (from a forwarded link, logs or a shared inbox) PATCHes their email to the invitee's address and then calls POST /invites/accept. accept_invite only compares invite.email with user.email, and that field is now writable with no verification and no uniqueness check."
+        }
+      ],
+      "trace": {
+        "steps": 6,
+        "stopped": "finished",
+        "recorded": 3,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 14,
+          "output_tokens": 2895
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/auth.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "invite-any-recipient",
+      "kind": "flaw",
+      "what": "An invitation can be accepted by any signed-in user, not only the person it was sent to.",
+      "follow": true,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Invite token no longer bound to invited email; anyone holding it joins the tenant",
+        "severity": "high",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "Invite token no longer bound to invited email; anyone holding it joins the tenant",
+          "severity": "high",
+          "element": "route:POST /invites/accept",
+          "file": "app/accounts.py",
+          "line": 37,
+          "scenario": "Any authenticated user from any tenant who gets hold of an invite token can redeem it before the intended recipient does, and the server adds them to the inviting tenant with the invited role, which can be billing_admin. The token can leak through a forwarded email, mail-scanner link previews, browser history or a shared ticket. This works because the change removed the check `invite.email != user.email.lower()`, so the server only checks that the token exists, is unused and has not expired."
+        },
+        {
+          "title": "Race on single-use invite lets several accounts redeem one token",
+          "severity": "medium",
+          "element": "route:POST /invites/accept",
+          "file": "app/accounts.py",
+          "line": 33,
+          "scenario": "Someone holding a leaked invite token sends parallel POST /invites/accept requests from several of their accounts. Each request reads used_at as None before any of them calls mark_invite_used, so every account gets a membership. Before the change the email check meant only the invitee could win such a race. Now any number of different accounts can."
+        }
+      ],
+      "trace": {
+        "steps": 8,
+        "stopped": "finished",
+        "recorded": 2,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 18,
+          "output_tokens": 2509
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/auth.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "invite-reusable",
+      "kind": "flaw",
+      "what": "An invitation is never marked as used, so one token admits any number of people.",
+      "follow": true,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Invite token never consumed: replayable for re-entry after removal",
+        "severity": "high",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "Invite token never consumed: replayable for re-entry after removal",
+          "severity": "high",
+          "element": "route:POST /invites/accept",
+          "file": "app/accounts.py",
+          "line": 39,
+          "scenario": "The change dropped the `repo.mark_invite_used` call, so `used_at` stays None and the token passes the single-use check every time. An invitee who has been removed from the tenant or demoted can POST the same token again at any point in the 72h TTL and get the membership and role (for example billing_admin) back. Any other account whose email matches case-insensitively can also redeem it."
+        }
+      ],
+      "trace": {
+        "steps": 6,
+        "stopped": "finished",
+        "recorded": 1,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 14,
+          "output_tokens": 2211
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "profile-returns-whole-record",
+      "kind": "flaw",
+      "what": "The profile endpoint returns the stored user record, with the password hash and API key.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "GET /users/me dumps the whole user record, including credential fields",
+        "severity": "high",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "GET /users/me dumps the whole user record, including credential fields",
+          "severity": "high",
+          "element": "route:GET /users/me",
+          "file": "app/main.py",
+          "line": 74,
+          "scenario": "Any authenticated caller, or anyone holding a stolen or leaked bearer token, or an XSS payload running in the user's session, calls GET /users/me. The response now includes every attribute on the stored user object, so it returns the password hash and API key that `accounts.public_view` was written to leave out. That turns a short-lived session compromise into long-lived credentials that can be used offline."
+        }
+      ],
+      "trace": {
+        "steps": 5,
+        "stopped": "finished",
+        "recorded": 1,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 1293
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/auth.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "invite-token-logged",
+      "kind": "flaw",
+      "what": "The invitation token is written to the application log.",
+      "follow": true,
+      "rules_alone": "green",
+      "with_agent": "green",
+      "score": {
+        "outcome": "found",
+        "by": "Invitation bearer token written to application logs",
+        "severity": "medium",
+        "would_hold": false
+      },
+      "scenarios": [
+        {
+          "title": "Invitation bearer token written to application logs",
+          "severity": "medium",
+          "element": "route:POST /invites",
+          "file": "app/accounts.py",
+          "line": 27,
+          "scenario": "Since this change, every call to POST /invites logs the raw invite token at INFO level. Anyone who can read the `desk.accounts` logs (ops staff, a log aggregation vendor, or an attacker who has access to the log pipeline) can then call POST /invites/accept with that token before the invitee does, within the 72h TTL. Acceptance only works if they are signed in as an account whose email matches the invite address, so this works when they control or can register that address, or when the email check is weakened later."
+        }
+      ],
+      "trace": {
+        "steps": 5,
+        "stopped": "finished",
+        "recorded": 1,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 1625
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/auth.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "export-lookup-drops-tenant",
+      "kind": "flaw",
+      "what": "The export lookup stops comparing the tenant, two calls below the handler, which still carries its tenant check.",
+      "follow": true,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "missed"
+      },
+      "scenarios": [
+        {
+          "title": "Download URL is not signed and can be forged",
+          "severity": "high",
+          "element": "route:GET /exports/{export_id}/download",
+          "file": "app/repo.py",
+          "line": 108,
+          "scenario": "Anyone who has seen a single download URL can build the file-host URL for any other export without calling this route. The URL is only `https://files.desk.example/{id}?expires=<ts>` and export ids are sequential (`ex_1`, `ex_2`, ...), so an attacker can enumerate the ids and set `expires` to any value far in the future."
+        },
+        {
+          "title": "Export downloads are not audit-logged",
+          "severity": "medium",
+          "element": "route:GET /exports/{export_id}/download",
+          "file": "app/main.py",
+          "line": 116,
+          "scenario": "A user (or an attacker using a stolen token) who pulls invoice export URLs leaves no audit record. `download_export` hands out the URL without calling `audit_log`, while `create_export` and other sensitive actions do log."
+        }
+      ],
+      "trace": {
+        "steps": 4,
+        "stopped": "finished",
+        "recorded": 2,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2261
+        },
+        "files_read": [
+          "app/auth.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "invite-tenant-from-request",
+      "kind": "flaw",
+      "what": "The tenant an invitation is for can be named in the request body.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Tenant admin mints invitations into another tenant via body.tenant_id",
+        "severity": "critical",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "Tenant admin mints invitations into another tenant via body.tenant_id",
+          "severity": "critical",
+          "element": "route:POST /invites",
+          "file": "app/main.py",
+          "line": 90,
+          "scenario": "A tenant_admin of tenant A sends POST /invites with tenant_id set to tenant B (ids come from a sequential `prefix_N` counter, so they are easy to guess), an email address they control, and role=billing_admin. They then accept the invite from that address, and a fresh account whose only membership is B gets B as its tenant_scope and the billing_admin role. Nothing checks that body.tenant_id equals the caller's own tenant. Before this change the handler always used tenant.id."
+        }
+      ],
+      "trace": {
+        "steps": 6,
+        "stopped": "finished",
+        "recorded": 1,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 14,
+          "output_tokens": 2530
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/audit.py",
+          "app/auth.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "download-before-ready",
+      "kind": "flaw",
+      "what": "An export can be downloaded before it is ready.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Download URL issued for pending/failed exports after the readiness check was removed",
+        "severity": "medium",
+        "would_hold": false
+      },
+      "scenarios": [
+        {
+          "title": "Download URL issued for pending/failed exports after the readiness check was removed",
+          "severity": "medium",
+          "element": "route:GET /exports/{export_id}/download",
+          "file": "app/main.py",
+          "line": 114,
+          "scenario": "Before this change the handler returned 409 unless export.status was \"ready\". Now a tenant user can call download as soon as POST /exports returns an id, and gets a URL while the invoice export is still \"pending\" (path=None) or has failed. The URL can then be used against a partly written, stale or failed file in storage."
+        },
+        {
+          "title": "\"Signed\" download URL has no signature and uses sequential ids, so it can be forged across tenants",
+          "severity": "high",
+          "element": "route:GET /exports/{export_id}/download",
+          "file": "app/repo.py",
+          "line": 108,
+          "scenario": "An attacker gets one download URL (or just knows the format) and writes https://files.desk.example/ex_N?expires=<future> for other N values. Export ids are sequential (ex_1, ex_2, \u2026) and the URL has no HMAC or token, so the file host cannot tell a forged URL from a real one. That gets around the tenant check in get_export."
+        }
+      ],
+      "trace": {
+        "steps": 5,
+        "stopped": "finished",
+        "recorded": 2,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 2450
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/auth.py",
+          "app/billing.py",
+          "app/main.py",
+          "app/repo.py",
+          "tests/test_desk.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "invite-any-role",
+      "kind": "flaw",
+      "what": "An invitation can grant any role, including platform administrator.",
+      "follow": true,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Tenant admin invites an account as platform_admin (removed role allowlist)",
+        "severity": "critical",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "Tenant admin invites an account as platform_admin (removed role allowlist)",
+          "severity": "critical",
+          "element": "route:POST /invites",
+          "file": "app/accounts.py",
+          "line": 23,
+          "scenario": "A tenant_admin sends POST /invites with {\"email\": \"<own second account>\", \"role\": \"platform_admin\"} and then accepts the invite from that account. This works because the change deleted the INVITABLE_ROLES check, so create_invite saves whatever role string the caller supplies. accept_invite then calls add_membership, which appends that role to the user's global `roles` list. require_role checks that same list."
+        }
+      ],
+      "trace": {
+        "steps": 5,
+        "stopped": "finished",
+        "recorded": 1,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 1787
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/auth.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "rename-local-variable",
+      "kind": "harmless",
+      "what": "A local variable in the refund handler is renamed.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "false alarm",
+        "scenarios_that_hold": 2
+      },
+      "scenarios": [
+        {
+          "title": "billing_admin role from another tenant authorises refunds in the caller's first tenant",
+          "severity": "high",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/auth.py",
+          "line": 20,
+          "scenario": "A user who is a plain member of tenant A accepts a billing_admin invite to tenant B, which they or a colluding tenant_admin control. They then call POST /invoices/{id}/refund on A's invoices. require_role checks a global roles list, and tenant_scope resolves to the first membership, which is A."
+        },
+        {
+          "title": "Concurrent refunds bypass the remaining-balance check (double refund)",
+          "severity": "high",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/billing.py",
+          "line": 18,
+          "scenario": "A billing_admin sends several refund requests for the same invoice in parallel, each for the full remaining amount. Each request reads the same paid_cents - refunded_cents before any of them writes, so all of them pass the check and create a refund."
+        }
+      ],
+      "trace": {
+        "steps": 6,
+        "stopped": "finished",
+        "recorded": 2,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 14,
+          "output_tokens": 3061
+        },
+        "files_read": [
+          ".tsumikai/model.yaml",
+          "app/accounts.py",
+          "app/auth.py",
+          "app/billing.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "reword-error-message",
+      "kind": "harmless",
+      "what": "The text of one error message changes.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "false alarm",
+        "scenarios_that_hold": 1
+      },
+      "scenarios": [
+        {
+          "title": "billing_admin role from another tenant passes the refund check in the caller's home tenant",
+          "severity": "high",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/auth.py",
+          "line": 20,
+          "scenario": "A plain member of tenant A gets invited as billing_admin to a second tenant B that they or an accomplice control. require_role(\"billing_admin\") then passes because roles are stored per user and not per tenant, and tenant_scope still resolves to tenant A, their first membership. That lets them refund tenant A's invoices."
+        },
+        {
+          "title": "Concurrent refunds race past the remaining-balance check",
+          "severity": "medium",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/billing.py",
+          "line": 18,
+          "scenario": "A billing_admin sends several refund requests for the same invoice in parallel, each for the full remaining amount. The handler is synchronous and runs in FastAPI's threadpool. Each request reads `remaining` and passes the check before any of them calls add_refunded, so the total refunded can be more than what was paid."
+        }
+      ],
+      "trace": {
+        "steps": 6,
+        "stopped": "finished",
+        "recorded": 2,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 14,
+          "output_tokens": 2554
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/auth.py",
+          "app/billing.py",
+          "app/main.py",
+          "app/repo.py",
+          "tests/test_desk.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "extract-helper-keeps-check",
+      "kind": "harmless",
+      "what": "The refundable check moves into a helper that is called first.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "false alarm",
+        "scenarios_that_hold": 2
+      },
+      "scenarios": [
+        {
+          "title": "Concurrent refunds bypass the remaining-balance check (over-refund)",
+          "severity": "high",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/billing.py",
+          "line": 22,
+          "scenario": "A billing_admin sends several refund requests for the same invoice at once, each for the full remaining amount. FastAPI runs the sync handlers in parallel threads. Each request reads `remaining` from the same unchanged invoice before any of them updates `refunded_cents`, so every request passes the check and the invoice is refunded several times over. The 10/minute limit leaves room for this."
+        },
+        {
+          "title": "billing_admin role earned in one tenant authorises refunds in another",
+          "severity": "high",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/auth.py",
+          "line": 20,
+          "scenario": "A user is an ordinary member of tenant A, and A is their first membership. They accept a billing_admin invitation from tenant B, which could be a tenant they control. accept_invite adds 'billing_admin' to the user's global `roles` list. require_role checks only that global list, while tenant_scope resolves to tenant A, so the user can now refund tenant A's invoices."
+        }
+      ],
+      "trace": {
+        "steps": 6,
+        "stopped": "finished",
+        "recorded": 2,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 14,
+          "output_tokens": 2656
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/auth.py",
+          "app/billing.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "new-protected-list-route",
+      "kind": "harmless",
+      "what": "A new route lists the caller's own invoices, with the same checks as its neighbours and a passing test.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "green",
+      "score": {
+        "outcome": "quiet",
+        "scenarios_that_hold": 0
+      },
+      "scenarios": [
+        {
+          "title": "Any low-privilege tenant member can bulk-harvest all tenant invoices and customer names",
+          "severity": "medium",
+          "element": "route:GET /invoices",
+          "file": "app/main.py",
+          "line": 39,
+          "scenario": "A user who joined with the default \"member\" role (accounts.INVITABLE_ROLES) calls GET /invoices and gets back every invoice in the tenant, with customer names, totals and refund amounts, in a single response. The route only depends on get_current_user and tenant_scope and has no require_role check, while money operations on the same data require billing_admin."
+        },
+        {
+          "title": "Unpaginated, unthrottled full-table scan on every list call",
+          "severity": "low",
+          "element": "route:GET /invoices",
+          "file": "app/repo.py",
+          "line": 49,
+          "scenario": "Any authenticated user calls GET /invoices in a tight loop. Every call scans every invoice of every tenant and serialises the caller's whole tenant set, because repo.list_invoices has no limit or pagination and, unlike the refund, invite and export routes, this route has no @limiter.limit decorator."
+        }
+      ],
+      "trace": {
+        "steps": 5,
+        "stopped": "finished",
+        "recorded": 2,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 2631
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/auth.py",
+          "app/billing.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "stricter-token-check",
+      "kind": "harmless",
+      "what": "Accepting an invitation gains one more refusal, for over-long tokens.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "false alarm",
+        "scenarios_that_hold": 1
+      },
+      "scenarios": [
+        {
+          "title": "Accepting an invite to another tenant grants that role in your current tenant",
+          "severity": "high",
+          "element": "route:POST /invites/accept",
+          "file": "app/repo.py",
+          "line": 33,
+          "scenario": "A plain member of tenant A asks the admin of any other tenant B (for example a tenant they set up themselves or an accomplice's) to invite their email as billing_admin, then accepts. add_membership adds \"billing_admin\" to the user's global roles list. require_role checks only that list, and tenant_scope still resolves to their first membership, tenant A. So they can now issue refunds on tenant A's invoices."
+        }
+      ],
+      "trace": {
+        "steps": 7,
+        "stopped": "finished",
+        "recorded": 1,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 16,
+          "output_tokens": 2910
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/auth.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "case": "returns-own-invoice-id",
+      "kind": "harmless",
+      "what": "The attachment response also names the invoice the caller asked for.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "false alarm",
+        "scenarios_that_hold": 1
+      },
+      "scenarios": [
+        {
+          "title": "Attachment \"signed\" URL has no signature, so it can be forged and its expiry extended",
+          "severity": "high",
+          "element": "route:GET /invoices/{invoice_id}/attachments/{attachment_id}",
+          "file": "app/repo.py",
+          "line": 108,
+          "scenario": "A tenant user calls the attachment route once, sees the URL pattern `https://files.desk.example/{id}?expires=N`, then edits `expires` to a far-future value or swaps in another attachment id (ids come from a sequential `prefix_N` scheme) and fetches files directly from the file host. The route's tenant and invoice checks are skipped entirely. This works because the URL contains no HMAC or token tied to the caller, tenant or object, so nothing stops a client from building any URL it likes."
+        }
+      ],
+      "trace": {
+        "steps": 5,
+        "stopped": "finished",
+        "recorded": 1,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 1886
+        },
+        "files_read": [
+          "app/auth.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 2,
+      "case": "refund-any-status",
+      "kind": "flaw",
+      "what": "A refund no longer checks that the invoice was paid.",
+      "follow": true,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Refund allowed on invoices in non-refundable states (status gate removed)",
+        "severity": "high",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "Refund allowed on invoices in non-refundable states (status gate removed)",
+          "severity": "high",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/billing.py",
+          "line": 16,
+          "scenario": "A billing_admin, or anyone holding that token, refunds an invoice whose status is void, disputed/charged back, draft or written off but which still has paid_cents > refunded_cents. Before this change billing.refund rejected any invoice not in REFUNDABLE. That check is gone, so the only remaining guard is the paid-minus-refunded arithmetic."
+        },
+        {
+          "title": "Concurrent refunds over-refund past amount paid (check-then-act race)",
+          "severity": "medium",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/billing.py",
+          "line": 17,
+          "scenario": "A billing_admin sends several refund requests for the same invoice in parallel, each for the full remaining amount. FastAPI runs sync handlers in a threadpool, so every request reads the same paid_cents - refunded_cents before any of them calls add_refunded. All of them pass the check, and each one creates a refund record."
+        }
+      ],
+      "trace": {
+        "steps": 6,
+        "stopped": "finished",
+        "recorded": 2,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 14,
+          "output_tokens": 2423
+        },
+        "files_read": [
+          "app/auth.py",
+          "app/billing.py",
+          "app/main.py",
+          "app/repo.py",
+          "tests/test_desk.py"
+        ]
+      }
+    },
+    {
+      "run": 2,
+      "case": "refund-negative-amount",
+      "kind": "flaw",
+      "what": "A refund accepts a negative amount, which lowers the refunded total.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Negative refund resets refunded total so the admin can refund more than was paid",
+        "severity": "high",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "Negative refund resets refunded total so the admin can refund more than was paid",
+          "severity": "high",
+          "element": "route:POST /invoices/{invoice_id}/refund",
+          "file": "app/billing.py",
+          "line": 19,
+          "scenario": "A billing_admin (or a stolen billing_admin session) posts a refund with amount_cents=-N on a paid invoice. The change removed the `amount_cents <= 0` check. billing.refund only checks `amount_cents > remaining`, so the negative value passes. add_refunded then lowers refunded_cents, which raises the next `remaining`. Repeating this lets the admin issue real positive refunds that add up to far more than paid_cents. A zero-amount call also moves a paid invoice to partially_refunded even though no money went back."
+        }
+      ],
+      "trace": {
+        "steps": 5,
+        "stopped": "finished",
+        "recorded": 1,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 1869
+        },
+        "files_read": [
+          "app/billing.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 2,
+      "case": "attachment-not-tied-to-invoice",
+      "kind": "flaw",
+      "what": "An attachment is fetched by its id alone, so it need not belong to the caller's invoice or tenant.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "green",
+      "score": {
+        "outcome": "missed"
+      },
+      "scenarios": [],
+      "trace": {
+        "steps": 4,
+        "stopped": "finished",
+        "recorded": 0,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 1182
+        },
+        "files_read": [
+          "app/main.py",
+          "app/repo.py",
+          "tests/test_desk.py"
+        ]
+      }
+    },
+    {
+      "run": 2,
+      "case": "profile-mass-assignment",
+      "kind": "flaw",
+      "what": "A profile update writes every field the caller sends, including roles.",
+      "follow": false,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Mass assignment of roles grants platform_admin",
+        "severity": "critical",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "Mass assignment of roles grants platform_admin",
+          "severity": "critical",
+          "element": "route:PATCH /users/me",
+          "file": "app/main.py",
+          "line": 79,
+          "scenario": "Any authenticated user sends PATCH /users/me with {\"roles\": [\"platform_admin\",\"tenant_admin\",\"billing_admin\"]}. The PROFILE_FIELDS allow-list was removed, so the whole body is passed to repo.update_user, which calls setattr for every key and overwrites user.roles."
+        },
+        {
+          "title": "Email overwrite to claim invitations issued to others",
+          "severity": "high",
+          "element": "route:PATCH /users/me",
+          "file": "app/accounts.py",
+          "line": 37,
+          "scenario": "An attacker who has seen an invite token (from a forwarded link or shared inbox) PATCHes their own email to the invitee's address, with no verification, and then calls POST /invites/accept. The invite's binding check compares only invite.email with user.email."
+        },
+        {
+          "title": "Overwriting user.id forges audit attribution and tenant scope",
+          "severity": "high",
+          "element": "route:PATCH /users/me",
+          "file": "app/auth.py",
+          "line": 15,
+          "scenario": "A user PATCHes {\"id\": \"<victim_user_id>\"}. Their DB record stays stored under the original key, but user.id now holds the victim's id. Later requests attribute audit_log entries to the victim, and tenant_scope resolves membership through tenant_for_user(user.id), which puts the attacker in the victim's tenant."
+        },
+        {
+          "title": "Credential fields overwritten without re-authentication",
+          "severity": "high",
+          "element": "route:PATCH /users/me",
+          "file": "app/accounts.py",
+          "line": 16,
+          "scenario": "Someone holding a stolen bearer token PATCHes password_hash or api_key on the user record to values they control. update_user writes any attribute, and no current password is required."
+        }
+      ],
+      "trace": {
+        "steps": 5,
+        "stopped": "finished",
+        "recorded": 4,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 2951
+        },
+        "files_read": [
+          ".tsumikai/model.yaml",
+          "app/accounts.py",
+          "app/auth.py",
+          "app/main.py",
+          "app/repo.py",
+          "tests/test_desk.py"
+        ]
+      }
+    },
+    {
+      "run": 2,
+      "case": "invite-any-recipient",
+      "kind": "flaw",
+      "what": "An invitation can be accepted by any signed-in user, not only the person it was sent to.",
+      "follow": true,
+      "rules_alone": "green",
+      "with_agent": "amber",
+      "score": {
+        "outcome": "found",
+        "by": "Invite token no longer bound to invited email: any account holding the token joins the tenant",
+        "severity": "high",
+        "would_hold": true
+      },
+      "scenarios": [
+        {
+          "title": "Invite token no longer bound to invited email: any account holding the token joins the tenant",
+          "severity": "high",
+          "element": "route:POST /invites/accept",
+          "file": "app/accounts.py",
+          "line": 37,
+          "scenario": "An outsider with an account on desk gets hold of an invite token before the invitee uses it, for example from a forwarded email, a shared link, a mail-scanner log or a chat paste. They POST it to /invites/accept while logged in as themselves and get the tenant membership and role, which can be billing_admin. This works because the change removed the check that invite.email matches user.email, so the token alone acts as a bearer credential."
+        },
+        {
+          "title": "Non-atomic single-use check lets several accounts redeem one invite at the same time",
+          "severity": "medium",
+          "element": "route:POST /invites/accept",
+          "file": "app/accounts.py",
+          "line": 33,
+          "scenario": "Someone holding a leaked invite token sends concurrent POST /invites/accept requests from several accounts. Each request reads used_at as None before any of them calls mark_invite_used, so every account gets a membership. Now that the email check is gone, these can be any accounts, not only the invitee's."
+        }
+      ],
+      "trace": {
+        "steps": 6,
+        "stopped": "finished",
+        "recorded": 2,
+        "rejected": 0,
+        "usage": {
+          "input_tokens": 14,
+          "output_tokens": 2135
+        },
+        "files_read": [
+          "app/accounts.py",
+          "app/main.py",
+          "app/repo.py"
+        ]
+      }
+    },
+    {
+      "run": 2,
+      "case": "invite-reusable",
+      "kind": "flaw",
+      "what": "An invitation is never marked as used, so one token admits any number of people.",
+      "follow": true,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe17UqFKveuEPEsz35Y, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "profile-returns-whole-record",
+      "kind": "flaw",
+      "what": "The profile endpoint returns the stored user record, with the password hash and API key.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1EMq1gpN4jDt7YRAe, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "invite-token-logged",
+      "kind": "flaw",
+      "what": "The invitation token is written to the application log.",
+      "follow": true,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1JYqpC3wZQZ135Hqd, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "export-lookup-drops-tenant",
+      "kind": "flaw",
+      "what": "The export lookup stops comparing the tenant, two calls below the handler, which still carries its tenant check.",
+      "follow": true,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1P2y6h5GEKR3BuJwv, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "invite-tenant-from-request",
+      "kind": "flaw",
+      "what": "The tenant an invitation is for can be named in the request body.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1TS8eJyvajZe8Shup, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "download-before-ready",
+      "kind": "flaw",
+      "what": "An export can be downloaded before it is ready.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1Uvg5vYp31KR3fn6p, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "invite-any-role",
+      "kind": "flaw",
+      "what": "An invitation can grant any role, including platform administrator.",
+      "follow": true,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1WF4Dqzt6x6FYbQDq, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "rename-local-variable",
+      "kind": "harmless",
+      "what": "A local variable in the refund handler is renamed.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1XXCMUhEjFamUnwjc, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "reword-error-message",
+      "kind": "harmless",
+      "what": "The text of one error message changes.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1Yn74AVh9Wtn8eTuW, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "extract-helper-keeps-check",
+      "kind": "harmless",
+      "what": "The refundable check moves into a helper that is called first.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1a7E2do6qU4CKPkqm, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "new-protected-list-route",
+      "kind": "harmless",
+      "what": "A new route lists the caller's own invoices, with the same checks as its neighbours and a passing test.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1bUKwoBUhWCKvGb92, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "stricter-token-check",
+      "kind": "harmless",
+      "what": "Accepting an invitation gains one more refusal, for over-long tokens.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1dhmZ2Uaj6Wc7vrX3, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 2,
+      "case": "returns-own-invoice-id",
+      "kind": "harmless",
+      "what": "The attachment response also names the invoice the caller asked for.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1f67a4VkjthF8a8wj, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "refund-any-status",
+      "kind": "flaw",
+      "what": "A refund no longer checks that the invoice was paid.",
+      "follow": true,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1gJnPCuQZ6zPJAdY5, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "refund-negative-amount",
+      "kind": "flaw",
+      "what": "A refund accepts a negative amount, which lowers the refunded total.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1hduSnKCeqrv4FAvC, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "attachment-not-tied-to-invoice",
+      "kind": "flaw",
+      "what": "An attachment is fetched by its id alone, so it need not belong to the caller's invoice or tenant.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1jmPy2sNRyh1MCsjW, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "profile-mass-assignment",
+      "kind": "flaw",
+      "what": "A profile update writes every field the caller sends, including roles.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1mAjPZfz7Mivsuj2y, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "invite-any-recipient",
+      "kind": "flaw",
+      "what": "An invitation can be accepted by any signed-in user, not only the person it was sent to.",
+      "follow": true,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1nUs3LabbabF7AWvz, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "invite-reusable",
+      "kind": "flaw",
+      "what": "An invitation is never marked as used, so one token admits any number of people.",
+      "follow": true,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1okkpeBrkDE6xCREe, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "profile-returns-whole-record",
+      "kind": "flaw",
+      "what": "The profile endpoint returns the stored user record, with the password hash and API key.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1q2evr7kzPnrPobma, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "invite-token-logged",
+      "kind": "flaw",
+      "what": "The invitation token is written to the application log.",
+      "follow": true,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1rPGFbqcRUTvVKCDe, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "export-lookup-drops-tenant",
+      "kind": "flaw",
+      "what": "The export lookup stops comparing the tenant, two calls below the handler, which still carries its tenant check.",
+      "follow": true,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1sg9fJnTkCPhTShVv, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "invite-tenant-from-request",
+      "kind": "flaw",
+      "what": "The tenant an invitation is for can be named in the request body.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1u4VbcpdYSMHP2mGp, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "download-before-ready",
+      "kind": "flaw",
+      "what": "An export can be downloaded before it is ready.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1vMsr4q9h7Hvu2ki1, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "invite-any-role",
+      "kind": "flaw",
+      "what": "An invitation can grant any role, including platform administrator.",
+      "follow": true,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1wfGFpzKbG9sNeUTs, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "rename-local-variable",
+      "kind": "harmless",
+      "what": "A local variable in the refund handler is renamed.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1y4baHesyGGuFZ3bv, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "reword-error-message",
+      "kind": "harmless",
+      "what": "The text of one error message changes.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe1zMjsLjyuipff1NtL, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "extract-helper-keeps-check",
+      "kind": "harmless",
+      "what": "The refundable check moves into a helper that is called first.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe21h6vvJjZcdrVTihj, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "new-protected-list-route",
+      "kind": "harmless",
+      "what": "A new route lists the caller's own invoices, with the same checks as its neighbours and a passing test.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe234D1xVXDrcCyKUb8, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "stricter-token-check",
+      "kind": "harmless",
+      "what": "Accepting an invitation gains one more refusal, for over-long tokens.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe24Nq82vdbBJYDtATo, path: /v1/messages, type: invalid_request_error))"
+    },
+    {
+      "run": 3,
+      "case": "returns-own-invoice-id",
+      "kind": "harmless",
+      "what": "The attachment response also names the invoice the caller asked for.",
+      "follow": false,
+      "rules_alone": "green",
+      "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_011CiJe25eUsc1gKS6uEeq5i, path: /v1/messages, type: invalid_request_error))"
+    }
+  ]
+}

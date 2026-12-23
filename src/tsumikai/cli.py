@@ -465,14 +465,17 @@ def cmd_hypothesize(a) -> int:
 
     try:
         hyp, trace = ai.generate(r, head, base, model=a.model, max_steps=a.max_steps, effort=a.effort,
-                                 exclude=tuple(a.exclude or ()), log=log)
+                                 exclude=tuple(a.exclude or ()), log=log, provider=a.provider,
+                                 base_url=a.base_url, api_key_env=a.api_key_env)
     except ai.AIError as e:
         print(f"error: tsumikai hypothesize: {e}", file=sys.stderr)
         return EXIT_ERROR
     ai.write(a.out, hyp)
     if a.trace:
         ai.write(a.trace, trace)
-    print(f"wrote {a.out}: {len(hyp)} hypothesis(es). The agent read {len(trace['files_read'])} file(s) in "
+    old = trace.get("existing", 0)
+    print(f"wrote {a.out}: {len(hyp)} hypothesis(es)"
+          + (f", {old} of them about problems the code already had" if old else "") + ". The agent read {len(trace['files_read'])} file(s) in "
           f"{trace['steps']} step(s)" + (f"; {trace['rejected']} scenario(s) were rejected for citing a line "
                                          "it had not read" if trace["rejected"] else "") + ".")
     if trace["stopped"] not in ("finished", "nothing changed"):
@@ -667,14 +670,22 @@ def main(argv=None) -> int:
     k.set_defaults(fn=cmd_controls)
 
     h = sub.add_parser("hypothesize", help="optional: an agent reads the repository and proposes threat "
-                       "scenarios the rules may have missed (sends the source it reads to the Claude API)")
+                       "scenarios the rules may have missed (sends the source it reads to the model provider you choose)")
     for flag in ("--repo", "--base", "--base-dir", "--head", "--revision", "--today"):
         h.add_argument(flag, default="." if flag == "--repo" else None)
     h.add_argument("--full", action="store_true")
     h.add_argument("--out", default="tsumikai-hypotheses.json")
-    h.add_argument("--model", default="claude-opus-5-5")
+    h.add_argument("--provider", choices=["anthropic", "openai", "gemini", "openai-compatible"],
+                   help="whose model runs the agent (default: anthropic, or TSUMIKAI_AI_PROVIDER). "
+                        "openai-compatible is any service or local server with an OpenAI-style API; give --base-url")
+    h.add_argument("--model", help="model to use (default for anthropic: claude-opus-5-5; needed for the "
+                                   "other providers; or TSUMIKAI_AI_MODEL)")
+    h.add_argument("--base-url", metavar="URL", help="API address for an OpenAI-compatible provider, for example "
+                                                     "http://localhost:11434/v1 (or TSUMIKAI_AI_BASE_URL)")
+    h.add_argument("--api-key-env", metavar="NAME", help="environment variable that holds the API key "
+                                                         "(default: ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY)")
     h.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"],
-                   help="how hard the model works on each step (default: high)")
+                   help="how hard the model works on each step (anthropic only; default: high)")
     h.add_argument("--max-steps", type=int, default=40, metavar="N",
                    help="stop after N model turns (default: 40); scenarios recorded so far are kept")
     h.add_argument("--exclude", action="append", metavar="GLOB",

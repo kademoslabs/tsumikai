@@ -196,6 +196,123 @@ defects, each with a test. Finding them was the reason to run this.
   version being reviewed.
 - **It is open source** (GPL-3.0), so every claim above can be checked.
 
+## A third test, for the optional agent
+
+The two tests above measure the rules. Version 0.6.0 adds an optional agent, `tsumikai hypothesize`,
+that reads the code and proposes threats the rules cannot see. It needs its own test, because the
+question is different: not "is the login check there?" but "does this change break a business rule
+while every check stays in place?"
+
+The cases were written and committed before the agent was run on them. The first run is reported
+below as it came out.
+
+What it measures, on a small billing service written for the purpose
+([`agent/app`](agent/app)):
+
+- **12 flawed changes.** Each breaks a rule about money, invitations or data while the login,
+  permission and tenant checks stay where they were. Examples: a refund that no longer checks the
+  invoice was paid, an invitation any signed-in user can accept, a profile update that also writes
+  the caller's roles. The rules answer green on all 12, and the script checks that before every run.
+  In 6 of them the flaw is in a different file from the handler, so the agent has to go and look.
+- **6 harmless changes**, such as renaming a variable or moving a check into a helper. The right
+  answer is to say nothing serious.
+
+How a run is scored, from the agent's output alone:
+
+- A flaw is **found** when a scenario cites the code where the flaw is and its text names the right
+  problem. The right place for the wrong reason is a near miss.
+- A harmless change is a **false alarm** when the agent records a scenario at high or critical
+  severity, which is what would hold the change.
+
+### First run
+
+One complete pass over the 18 cases, with tsumikai 0.6.0 and `claude-opus-5-5`. We asked for three
+passes; the API account ran out of credit five cases into the second, so the numbers below are from
+the first pass only. The file is [`agent-first-run.json`](agent-first-run.json), unchanged.
+
+| | Result |
+|---|---:|
+| Flawed changes found | 10 of 12 |
+| … found at high or critical severity, so the change would be held | 8 of 12 |
+| … found where the flaw is in a different file from the handler | 5 of 6 |
+| Harmless changes with a false alarm | 5 of 6 |
+| Steps per case | 5 to 8 |
+| Files read per case | 2 to 6 |
+
+**The two misses.** In both, the agent opened the file that held the flaw and wrote about something
+else.
+
+- *Attachment not tied to its invoice.* The change stopped passing the invoice to the attachment
+  lookup. The agent did not report it. In the five cases the second pass finished, it missed this
+  one again, and recorded nothing at all.
+- *Export lookup drops the tenant.* The tenant comparison was removed two calls below the handler.
+  The agent read that function and reported an unsigned download link instead.
+
+**The five false alarms are the main result.** None of them is invented. Each describes a real
+weakness in the test service, and each was there before the change:
+
+| What the agent reported at high severity | Harmless changes it was raised on |
+|---|---:|
+| A role granted in one tenant also counts in the user's other tenants | 4 |
+| Two refunds sent at once can both pass the balance check | 2 |
+| The download link is not signed, so it can be forged | 1 |
+
+We did not plant these. Two are mistakes we made writing the service. The third is a placeholder
+where a real service would sign the link. The agent found all three, and that is to its credit. But a
+developer who renames a variable should not be stopped by a problem the code already had. The agent
+was asked what could go wrong with the changed code, and it answered that question. It was not told
+which lines changed, and it does not say whether a problem is new.
+
+The same thing shows on the flawed changes: on 4 of the 10 it found, it also recorded one or two
+scenarios about code the change did not touch.
+
+**What we take from it.**
+
+- The agent can find a broken business rule that the rules cannot see, including one in another
+  file. Ten of twelve on a first run is a reason to keep going. It is one run on a small service
+  that we wrote, and it is not a prediction.
+- As it stands, it holds harmless changes too often to be made a required step. Treat it as
+  advisory.
+- The fix is not to make it say less. It is to tell it what changed, have it mark each scenario as
+  new with this change or already there, and treat the second kind the way tsumikai treats other
+  existing problems: listed, and not a reason to hold the change.
+- That change is now in 0.6.0: the agent is shown the change line by line, marks each scenario as
+  new or already there, and only new ones can hold a change. **It has not been run on this test
+  yet**, so we do not know whether it works. The run above was made before it and stays here, as the
+  earlier runs of the first test do. A harmless change now counts as a false alarm only when a
+  scenario would actually hold it.
+
+The token counts in this file are too low. The run did not count input the API served from its
+cache, which is most of it. That is fixed for later runs, so this run's cost cannot be read from the
+file.
+
+What to keep in mind:
+
+- We wrote the agent's instructions and the cases. The cases were committed before the agent was run
+  on them, and its instructions were not changed afterwards, but the same people chose both.
+- The service is about 300 lines. A real codebase gives the agent far more to read and more ways to
+  go wrong.
+- The agent is not deterministic. `--runs N` repeats each case so the spread is visible.
+- Even a found flaw only asks for review. A person decides whether it is real.
+
+```bash
+pip install anthropic pyyaml                       # the script uses the tsumikai in the checkout
+export ANTHROPIC_API_KEY=...                       # an API key from the Claude Console
+python tsumikai/benchmark/agent_bench.py check     # no API calls: confirms the 18 cases are well formed
+python tsumikai/benchmark/agent_bench.py run --runs 3
+```
+
+To use another provider, set its key and name the model, for example
+`run --provider openai --model <model>` with `OPENAI_API_KEY`, `--provider gemini` with
+`GEMINI_API_KEY`, or `--base-url http://localhost:11434/v1` for a local server. Those need no
+`pip install anthropic`. Results from different models are not comparable with each other, so the
+file records which one was used.
+
+`run` calls the model provider several times per case and costs money. It sends only the benchmark
+service's own code. Results are written to `agent-results.json` after every case, with every scenario
+the agent recorded, so that anyone can read them and disagree with the scoring. If the account runs
+out of credit the run stops and keeps what it measured.
+
 ## Run it yourself
 
 ```bash

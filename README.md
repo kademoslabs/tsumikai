@@ -298,14 +298,25 @@ and never red. [Details](docs/evidence.md#scanner-findings)
 ### Optional AI pass
 
 `tsumikai hypothesize --out h.json` runs an agent that looks for scenarios the rules may have missed on
-the changed elements. It starts from the change, then reads and searches the rest of the repository to
-follow the code. It can only read: it cannot write files, run commands or reach the network. Each
-scenario must point at a line the agent actually read, or it is dropped.
+the changed elements. It is shown what the change did, then reads and searches the rest of the
+repository to follow the code. It can only read: it cannot write files, run commands or reach the
+network. Each scenario must point at a line the agent actually read, or it is dropped.
 `tsumikai check --hypotheses h.json` feeds the result to the gate as hypotheses.
 
-It needs `pip install "tsumikai[ai]"` and Anthropic credentials. It **sends the source it reads to the
-Claude API**, so it runs only when you invoke it. Files that commonly hold credentials are never sent.
-[Details](docs/agents.md#the-built-in-scenario-agent)
+The agent says whether each scenario is new with this change or was already possible. Only new ones
+can hold a change. The others are listed as existing problems.
+
+You choose the model provider:
+
+```bash
+export ANTHROPIC_API_KEY=...; pip install "tsumikai[ai]"; tsumikai hypothesize
+export OPENAI_API_KEY=...;    tsumikai hypothesize --provider openai --model <model>
+export GEMINI_API_KEY=...;    tsumikai hypothesize --provider gemini --model <model>
+tsumikai hypothesize --base-url http://localhost:11434/v1 --model <model>     # a local or other server
+```
+
+It **sends the source it reads to that provider**, so it runs only when you invoke it. Files that
+commonly hold credentials are never sent. [Details](docs/agents.md#the-built-in-scenario-agent)
 
 When a reviewer agrees a scenario is real, `tsumikai promote` writes it into the model. From then on
 it is raised on every run, a passing test bound to it clears it, and a failing one turns the result

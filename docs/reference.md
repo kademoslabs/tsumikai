@@ -29,7 +29,7 @@ Commands, exit codes, configuration, threat rules and the JSON output.
 | `tsumikai baseline [--repo DIR] [--junit FILE]…` | Write `.tsumikai/baseline.yaml` from today's open threats. |
 | `tsumikai promote FILE [--pick N --control CTL-ID --accepted-by WHO] [--id ID] [--severity LEVEL] [--dry-run] [--repo DIR]` | Write a scenario from a hypotheses file into the model as an accepted threat. Without `--pick`, list the scenarios. Edits `.tsumikai/model.yaml` in the working tree only. [Details](model.md#accepted-threats) |
 | `tsumikai init [--repo DIR]` | Scaffold `.tsumikai/`. Keeps files that exist. |
-| `tsumikai hypothesize [--out FILE] [--trace FILE] [--max-steps N] [--exclude GLOB] [--effort LEVEL] [--model ID] [--verbose]` | Optional. An agent reads the repository with read-only tools and proposes scenarios the rules may have missed. Sends the source it reads to the Claude API. [Details](agents.md#the-built-in-scenario-agent) |
+| `tsumikai hypothesize [--out FILE] [--provider NAME] [--model ID] [--base-url URL] [--api-key-env NAME] [--trace FILE] [--max-steps N] [--exclude GLOB] [--effort LEVEL] [--verbose]` | Optional. An agent reads the repository with read-only tools and proposes scenarios the rules may have missed. Sends the source it reads to the model provider you choose: `anthropic` (default), `openai`, `gemini`, or any OpenAI-compatible address given with `--base-url`. [Details](agents.md#the-built-in-scenario-agent) |
 
 `explain`, `coverage` and `impact` take the same scope and evidence flags as `check`. With no base given
 or detected, `explain` and `coverage` review the whole repository.

@@ -1,0 +1,41 @@
+version: 1
+
+service:
+  name: desk
+  owners: ["@desk/billing-team"]
+  purpose: "Lets a tenant's members view invoices, issue refunds, invite colleagues and export data."
+  exposure: internet
+  multi_tenant: true
+  default_sensitivity: confidential
+
+assets:
+  - id: invoices
+    sensitivity: restricted
+    tenant_scoped: true
+    routes: ["/invoices*", "/exports*"]
+  - id: accounts
+    sensitivity: confidential
+    tenant_scoped: false          # a user record is not owned by one tenant
+    routes: ["/users/*", "/invites*"]
+  - id: admin-plane
+    sensitivity: restricted
+    tenant_scoped: false
+    routes: ["/admin/*"]
+
+routes:
+  privileged: ["/admin/*", "POST /invoices/*/refund", "POST /invites"]
+  expensive: ["POST /exports"]
+  public:
+    - route: "GET /health"
+      approved_by: "@desk/appsec"
+      reason: "liveness probe, returns no data"
+
+conventions:
+  authentication:   {markers: [get_current_user, require_role]}
+  authorization:    {markers: [require_role]}
+  tenant_isolation: {markers: [tenant_scope]}
+  audit_logging:    {markers: [audit_log]}
+  rate_limiting:    {markers: [limiter.limit]}
+
+scope:
+  ignore: ["evidence/**"]

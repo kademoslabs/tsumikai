@@ -145,6 +145,11 @@ them in, with a line its agent read.
 
 `element` and `title` are required. `severity` defaults to `medium`.
 
+Add `"introduced": false` to say the code already allowed the scenario before this change. It is then
+listed as an existing problem and treated as policy `existing_debt` treats the others, which by
+default means it does not hold the change. `true`, or leaving it out, means it can. Like `proposed_by`
+this is the proposer's claim. `tsumikai hypothesize` fills it in.
+
 A hypothesis lasts for one run. When a reviewer agrees a scenario is real, `tsumikai promote` writes it
 into the model as an [accepted threat](model.md#accepted-threats), which a bound test must then clear.
 
