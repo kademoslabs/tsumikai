@@ -619,3 +619,182 @@ def test_provider_is_only_chosen_inside_github_actions_with_a_token():
     assert pv.provider_from_env(env, "none") is None
     with pytest.raises(pv.ProviderError, match="needs GITHUB_ACTIONS=true"):
         pv.provider_from_env({}, "github-actions")
+
+
+# ---------------------------------------------------------------- hypotheses: who proposed the scenarios
+
+SWF = ".github/workflows/scenarios.yml"
+SENV = {**ENV, "GITHUB_WORKFLOW_REF": f"{REPO}/{SWF}@refs/pull/7/merge", "GITHUB_JOB": "scenarios",
+        "GITHUB_RUN_ID": "9002"}
+HYP_POLICY = (REQUIRE.replace("MODE", "report")
+              + f"  hypotheses:\n    required: REQ\n    producers:\n      - workflow: {SWF}\n        jobs: [scenarios]\n")
+SCENARIO = {"element": "route:GET /health", "title": "Health reveals the build", "severity": "low",
+            "scenario": "s", "impact": "i", "rationale": "r", "proposed_by": "scenario-agent"}
+
+
+def hyp_file(tmp_path, scenarios=(), env=SENV, name="tsumikai-scenarios.json"):
+    """A hypotheses file and the manifest its producing job wrote for it."""
+    h = tmp_path / "hypotheses.json"
+    h.write_text(json.dumps(list(scenarios)))
+    m, _ = pv.build_manifest([(str(h), "hypotheses")], env, NOW - dt.timedelta(minutes=30), artifact="scenarios")
+    (tmp_path / name).write_text(json.dumps(m))
+    return h, tmp_path / name
+
+
+def saw_scenarios(files, **over):
+    return seen(files, jobs={"scenarios": job()}, workflow=SWF, **over)
+
+
+def hyp_gate(tmp_path, hyp=None, manifests=(), provider=None, required=True, edit_code=True, **kw):
+    """A change to the example's public health handler: green on its own."""
+    base, head = tmp_path / "base", tmp_path / "head"
+    for d in (base, head):
+        shutil.copytree(EXAMPLE, d)
+        policy(d, HYP_POLICY.replace("REQ", "true" if required else "false"))
+    if edit_code:
+        p = head / "app/main.py"
+        p.write_text(p.read_text().replace('return {"ok": True}', 'return {"ok": True, "v": 2}', 1))
+    else:
+        (head / "NOTES.md").write_text("a note\n")
+    b, h = DirTree(str(base)), DirTree(str(head))
+    cfg = engine.load_config(h, b, TODAY, None)
+    assert not validate.check(cfg)[0]
+    r = engine.run(h, b, cfg, head_sha=SHA, junit_paths=[str(JUNIT)], hypotheses_path=str(hyp) if hyp else None,
+                   manifest_paths=[str(m) for m in manifests], provider=provider, now=NOW, **kw)
+    r["markdown"] = report.markdown(r)
+    return r
+
+
+def held_for_scenarios(r):
+    return [g for g in r["gate_items"] if g.get("rule") == "HYP-REQUIRED"]
+
+
+def test_required_scenario_pass_missing_holds_the_change(tmp_path):
+    r = hyp_gate(tmp_path)
+    g, = held_for_scenarios(r)
+    assert r["verdict"] == "amber" and "no hypotheses file was supplied" in g["reason"]
+    assert r["hypotheses"] == {"required": True, "file": None, "provenance": None, "proposed_by": [],
+                               "satisfied": False}
+    assert "No independent threat scenarios" in r["markdown"]
+
+
+def test_scenarios_from_the_approved_job_satisfy_the_requirement(tmp_path):
+    h, m = hyp_file(tmp_path)
+    r = hyp_gate(tmp_path, h, [m], FakeCI({"9002": saw_scenarios([h])}))
+    assert r["verdict"] == "green" and not held_for_scenarios(r)
+    assert r["hypotheses"]["satisfied"] and r["hypotheses"]["provenance"] == "verified"
+    rec, = [e for e in r["provenance"]["evidence"] if e["kind"] == "hypotheses"]
+    assert rec["job"] == "scenarios" and rec["workflow"] == SWF
+
+
+def test_scenarios_from_the_test_job_are_not_independent(tmp_path):
+    """The job that runs the change's own tests is approved for evidence, not for scenarios."""
+    h, m = hyp_file(tmp_path, env=ENV)
+    r = hyp_gate(tmp_path, h, [m], FakeCI({"9001": seen([h])}))
+    g, = held_for_scenarios(r)
+    assert "producer_mismatch" in g["reason"] and "not an approved producer" in g["reason"]
+
+
+def test_a_manifest_that_calls_the_file_test_evidence_does_not_count(tmp_path):
+    h, m = hyp_file(tmp_path)
+    data = json.loads(m.read_text())
+    data["subjects"][0]["kind"] = "junit"
+    m.write_text(json.dumps(data))
+    r = hyp_gate(tmp_path, h, [m], FakeCI({"9002": saw_scenarios([h])}))
+    assert held_for_scenarios(r) and r["hypotheses"]["provenance"] == "unverified"
+
+
+def test_self_declared_scenarios_do_not_satisfy_the_requirement(tmp_path):
+    h, m = hyp_file(tmp_path)
+    g, = held_for_scenarios(hyp_gate(tmp_path, h, [m]))
+    assert "`unverified`" in g["reason"] and "self-declared" in g["reason"]
+
+
+def test_a_scenario_file_edited_after_the_job_is_held_and_still_used(tmp_path):
+    h, m = hyp_file(tmp_path)
+    h.write_text(json.dumps([SCENARIO]))                    # emptied or rewritten after the job ran
+    r = hyp_gate(tmp_path, h, [m], FakeCI({"9002": saw_scenarios([])}))
+    assert "integrity_failure" in held_for_scenarios(r)[0]["reason"]
+    assert any(t["status"] == "hypothesis" for t in r["threats"])
+    assert any("scenarios are still used" in n for n in r["notes"])
+
+
+def test_scenarios_from_a_workflow_the_change_edits_do_not_count(tmp_path):
+    h, m = hyp_file(tmp_path)
+    orig = shutil.copytree
+
+    def with_workflow(src, dst, *a, **k):
+        out = orig(src, dst, *a, **k)
+        (Path(dst) / SWF).parent.mkdir(parents=True, exist_ok=True)
+        (Path(dst) / SWF).write_text("jobs: {}\n" + ("# edited\n" if Path(dst).name == "head" else ""))
+        return out
+    shutil.copytree = with_workflow
+    try:
+        r = hyp_gate(tmp_path, h, [m], FakeCI({"9002": saw_scenarios([h])}))
+    finally:
+        shutil.copytree = orig
+    assert "this change edits" in held_for_scenarios(r)[0]["reason"]
+
+
+def test_a_designated_reviewer_stands_in_for_the_scenario_pass(tmp_path):
+    r = hyp_gate(tmp_path, reviewed_by="@acme/appsec")
+    assert r["verdict"] == "green" and not held_for_scenarios(r)
+    assert any("independent scenario pass" in n and "@acme/appsec" in n for n in r["notes"])
+
+
+def test_a_change_that_touches_nothing_modelled_needs_no_scenario_pass(tmp_path):
+    r = hyp_gate(tmp_path, edit_code=False)
+    assert r["verdict"] == "green" and not held_for_scenarios(r)
+
+
+def test_without_the_requirement_scenarios_work_as_before_and_record_their_proposer(tmp_path):
+    h, m = hyp_file(tmp_path, [SCENARIO, {**SCENARIO, "title": "Second", "proposed_by": "<b>evil</b>\n| x"},
+                               {"element": "route:GET /health", "title": "Third"}])
+    r = hyp_gate(tmp_path, h, [m], required=False)
+    assert r["verdict"] == "green" and not held_for_scenarios(r)
+    assert r["hypotheses"]["proposed_by"] == ["?b?evil?/b??? x", "not stated", "scenario-agent"]
+    t = next(t for t in r["threats"] if t["title"] == "Health reveals the build")
+    details = [e["detail"] for e in t["evidence"]]
+    assert any("proposed by scenario-agent, as the file states" in d for d in details)
+    assert any("produced by job `scenarios`" in d and "unverified" in d for d in details)
+    assert "<b>" not in r["markdown"].split("Health reveals")[1][:2000]
+    r2 = hyp_gate(tmp_path / "x", h, [], required=False)
+    t2 = next(t for t in r2["threats"] if t["title"] == "Third")
+    assert any("does not say who proposed" in e["detail"] for e in t2["evidence"])
+    assert any("no evidence manifest lists it" in e["detail"] for e in t2["evidence"])
+
+
+def test_a_provider_failure_with_required_scenarios_is_a_run_error(tmp_path):
+    h, m = hyp_file(tmp_path)
+    with pytest.raises(engine.RunError, match="could not be checked"):
+        hyp_gate(tmp_path, h, [m], FakeCI(error="rate limited"))
+
+
+def test_hypotheses_policy_is_validated(tmp_path):
+    shutil.copytree(EXAMPLE, tmp_path / "r")
+
+    def problems(block, **swap):
+        shutil.rmtree(tmp_path / "r"), shutil.copytree(EXAMPLE, tmp_path / "r")
+        policy(tmp_path / "r", block, **swap)
+        e, w = validate.check(engine.load_config(DirTree(str(tmp_path / "r")), None, TODAY, None))
+        return [f for _, f, _ in e], [f for _, f, _ in w]
+    assert problems("  hypotheses:\n    required: true\n")[0] == ["evidence.hypotheses.producers"]
+    assert problems("  hypotheses:\n    require: true\n")[0] == ["evidence.hypotheses.require"]
+    assert problems(HYP_POLICY.replace("REQ", "true").replace("mode: report", "mode: off"))[0] == \
+        ["evidence.hypotheses.required"]
+    same_job = HYP_POLICY.replace("REQ", "true").replace(SWF, WF).replace("[scenarios]", "[test]")
+    assert problems(same_job) == ([], ["evidence.hypotheses.producers"])
+    assert problems(HYP_POLICY.replace("REQ", "true")) == ([], [])
+
+
+def test_cli_writes_and_verifies_a_manifest_for_a_hypotheses_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    for k in ("GITHUB_ACTIONS", "CIRCLECI"):
+        monkeypatch.delenv(k, raising=False)
+    (tmp_path / "h.json").write_text("[]")
+    assert main(["evidence", "manifest", "--hypotheses", "h.json", "--out", "m.json", "--revision", SHA]) == 0
+    assert json.loads((tmp_path / "m.json").read_text())["subjects"][0]["kind"] == "hypotheses"
+    assert main(["evidence", "verify", "--manifest", "m.json", "--hypotheses", "h.json", "--revision", SHA,
+                 "--provenance-provider", "none"]) == 1
+    out = capsys.readouterr().out
+    assert "unverified" in out and "h.json" in out and "evidence.hypotheses.producers" in out

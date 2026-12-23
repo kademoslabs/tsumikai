@@ -22,6 +22,7 @@ Status: **Covered** (a test asserts it) · **Differs** (covered, with a delibera
 | E07 | Two XML cases share a short name | Amber | Covered | `test_junit_matching_rule` (outcome `ambiguous`; the report lists the colliding IDs) |
 | E08 | SARIF for this revision makes a context-dependent claim | Amber | Covered | `test_scanner_finding_needs_triage_and_blocks_only_when_policy_trusts_the_rule` |
 | E09 | An AI hypothesis is the only reason for review | Amber | Covered | `test_hypotheses_can_ask_for_review_but_never_fail` |
+| E09a | Policy requires independent scenarios and none are supplied, or their file is not from the approved job | Amber | Covered | `test_required_scenario_pass_missing_holds_the_change`, `test_scenarios_from_the_test_job_are_not_independent` |
 | E10 | A required test fails and another obligation lacks evidence | Red, both shown | Covered | `test_a_confirmed_failure_and_a_missing_obligation_are_both_reported_under_red` |
 | E11 | A retry failed a mandatory assertion, a later retry passed | Red | Partial | `test_junit_matching_rule`: `flakyFailure` / `rerunFailure` elements count as failed. A runner that records only the final attempt gives tsumikai nothing to see. |
 | E12 | Only an expected failure, or an unexpected pass under xfail | Amber | Partial | `test_expected_failure_marker_earns_no_credit`. Read from the pytest source; other languages rely on the runner reporting the case as skipped. |

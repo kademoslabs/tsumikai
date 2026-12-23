@@ -90,6 +90,10 @@ can never turn it red, and it can never count as evidence that a control is in p
 `tsumikai hypothesize` is a built-in version of this. It is optional, it is the only command that sends
 file excerpts to a model, and it runs only when you call it.
 
+An agent should not be the only one to say what could go wrong with its own change. Policy can require
+that the scenarios come from a separate, approved CI job, and tsumikai checks with the CI provider that
+they did. See [Independent scenarios](provenance.md#independent-scenarios).
+
 ## Limits
 
 - **The agent's own behaviour is not modelled.** tsumikai reads routes, cloud resources and workflows.

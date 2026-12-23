@@ -126,9 +126,11 @@ def _provider(policy: dict, choice: str, manifests=None):
 
 def cmd_evidence_manifest(a) -> int:
     """Run in the job that produces evidence, after the tests, also when they fail."""
-    files = [(p, "junit") for p in a.junit or []] + [(p, "sarif") for p in a.findings or []]
+    files = ([(p, "junit") for p in a.junit or []] + [(p, "sarif") for p in a.findings or []]
+             + [(p, "hypotheses") for p in a.hypotheses or []])
     if not files:
-        print("tsumikai evidence manifest: name at least one --junit or --findings file", file=sys.stderr)
+        print("tsumikai evidence manifest: name at least one --junit, --findings or --hypotheses file",
+              file=sys.stderr)
         return 2
     m, warnings = provenance.build_manifest(
         files, os.environ, repository_id=a.repository, revision=a.revision, workflow_id=a.workflow,
@@ -158,21 +160,31 @@ def cmd_evidence_verify(a) -> int:
         return EXIT_ERROR
     p = {"mode": "require", "repository": None, "producers": [], "max_age_hours": 24,
          **(((raw.get("evidence") or {}).get("provenance")) or {})}
+    hp = {"producers": [], **(((raw.get("evidence") or {}).get("hypotheses")) or {})}
     if a.repository:
         p["repository"] = a.repository
     if a.workflow:
-        p["producers"] = [{"workflow": a.workflow, "jobs": a.job or []}]
+        p["producers"] = hp["producers"] = [{"workflow": a.workflow, "jobs": a.job or []}]
     if a.max_age_hours is not None:
         p["max_age_hours"] = a.max_age_hours
     sha = a.revision or ""
     if not sha and is_git(a.repo):
         sha = git(a.repo, "rev-parse", "HEAD").decode().strip()
     files = [(f, "junit") for f in a.junit or []] + [(f, "sarif") for f in a.findings or []]
+    hyp_files = [(f, "hypotheses") for f in a.hypotheses or []]
     try:
         provider = provenance.provider_from_env(os.environ, a.provenance_provider, p.get("repository"))
-        exp = provenance.Expected.from_policy({"evidence": {"provenance": p}}, sha, a.environment, None,
-                                              getattr(provider, "repository", None))
-        section = provenance.assess(files, a.manifest, exp, provider)
+        policy = {"evidence": {"provenance": p, "hypotheses": hp}}
+        repo = getattr(provider, "repository", None)
+        ev_manifests, hyp_manifests = provenance.split_manifests(a.manifest)
+        section = provenance.assess(files, ev_manifests, provenance.Expected.from_policy(
+            policy, sha, a.environment, None, repo), provider)
+        if hyp_files or hyp_manifests:
+            h = provenance.assess(hyp_files, hyp_manifests, provenance.Expected.for_hypotheses(
+                policy, sha, a.environment, None, repo), provider)
+            section["evidence"] += h["evidence"]
+            section["manifests"] += [m for m in h["manifests"] if m["path"] not in ev_manifests]
+        files += hyp_files
     except (provenance.ProviderError, OSError) as e:
         print(f"⚙ ERROR — evidence provenance could not be checked\n  {e}", file=sys.stderr)
         return EXIT_ERROR
@@ -528,7 +540,8 @@ def _scope_args(c) -> None:
                    "evidence manifest` in the job that produced the JUnit or SARIF files (repeatable)")
     c.add_argument("--provenance-provider", choices=["auto", "github-actions", "none"], default="auto",
                    help="CI provider asked to confirm where evidence came from (default: detected)")
-    c.add_argument("--hypotheses", help="JSON list of proposed (e.g. AI-generated) threat scenarios")
+    c.add_argument("--hypotheses", help="JSON list of proposed (e.g. AI-generated) threat scenarios. List it "
+                   "in an evidence manifest to record which job produced it")
     c.add_argument("--reviewed-by", help="identity of a designated reviewer who approved this change, as "
                    "attested by the pipeline; clears coverage gaps, removed guard registrations, hypotheses "
                    "and architecture review items")
@@ -616,6 +629,8 @@ def main(argv=None) -> int:
     em = ev.add_parser("manifest", help="write the manifest in the job that produced the evidence")
     em.add_argument("--junit", action="append", help="JUnit XML this job produced (repeatable)")
     em.add_argument("--findings", action="append", help="SARIF this job produced (repeatable)")
+    em.add_argument("--hypotheses", action="append", help="hypotheses file (proposed threat scenarios) this "
+                    "job produced (repeatable)")
     em.add_argument("--out", default=provenance.DEFAULT_MANIFEST)
     em.add_argument("--job", help="the job's name as the CI provider shows it, for example `test (3.12)` "
                     "(default: the CI job key)")
@@ -635,6 +650,7 @@ def main(argv=None) -> int:
     evv.add_argument("--manifest", action="append", required=True)
     evv.add_argument("--junit", action="append")
     evv.add_argument("--findings", action="append")
+    evv.add_argument("--hypotheses", action="append", help="checked against evidence.hypotheses.producers")
     evv.add_argument("--repository", help="expected repository (owner/name); overrides policy")
     evv.add_argument("--revision", help="expected revision (default: git HEAD)")
     evv.add_argument("--workflow", help="approved workflow path; overrides policy")

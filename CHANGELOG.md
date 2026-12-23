@@ -5,6 +5,31 @@ Notable changes to tsumikai, newest first. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); while the version is below 1.0, a minor
 release may change a decision or an output format, and the entry will say so.
 
+## [0.6.0] - 2026-12-22
+
+Threat scenarios record who proposed them, and policy can require that they come from an approved,
+independent job. Decisions change only for a policy that sets `evidence.hypotheses.required`.
+
+### Added
+
+- **A hypotheses file can be listed in an evidence manifest** (`tsumikai evidence manifest
+  --hypotheses FILE`), so the report shows which workflow and job produced it. It is checked against
+  its own list of approved producers, `evidence.hypotheses.producers`. A job approved to produce test
+  results is not thereby approved to propose scenarios.
+- **`evidence.hypotheses.required`.** When `true`, a change that touches the model is held for review
+  unless a hypotheses file from an approved job is supplied and its origin is verified. A designated
+  reviewer (`--reviewed-by`) can stand in for it. The rule shows as `HYP-REQUIRED`.
+- Each scenario can carry `proposed_by`. It is shown with the scenario and marked as a claim, because
+  nothing checks it. `tsumikai hypothesize` fills it in.
+- The JSON decision has a `hypotheses` object: `required`, `file`, `provenance`, `proposed_by` and
+  `satisfied`.
+- The GitHub Action has a `hypotheses` input.
+
+### Unchanged
+
+- A scenario can still only ask for review. It never turns a result red and never counts as evidence.
+- Scenarios are used whatever the origin of their file. An unverified file cannot hide a scenario.
+
 ## [0.5.1] - 2026-12-21
 
 Inline checks in Python handlers can be declared, and a route listed as public without an approver is
@@ -224,6 +249,7 @@ First release on PyPI.
 - Coverage gaps: a changed file that cannot be analysed is amber, not a silent pass.
 - A composite GitHub Action (`action.yml`) and ready-to-copy CircleCI and GitHub Actions configurations.
 
+[0.6.0]: https://github.com/kademoslabs/tsumikai/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/kademoslabs/tsumikai/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/kademoslabs/tsumikai/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kademoslabs/tsumikai/compare/v0.3.1...v0.4.0

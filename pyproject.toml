@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tsumikai"
-version = "0.5.1"
+version = "0.6.0"
 description = "Continuous threat-model gate for CI/CD: Shostack's four questions, STRIDE, evidence-based green/amber/red."
 dynamic = ["readme"]
 license = {file = "LICENSE"}

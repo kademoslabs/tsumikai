@@ -13,10 +13,16 @@ inputs:
   findings:
     description: SARIF file from an external scanner, bound to this revision.
     required: false
+  hypotheses:
+    description: >-
+      JSON file of proposed threat scenarios. A scenario can ask for review and nothing more. List the
+      file in an evidence manifest to record which job produced it.
+    required: false
   evidence-manifest:
     description: >-
-      Evidence manifest written by `tsumikai evidence manifest` in the job that produced the JUnit or
-      SARIF files. Checking it needs `permissions: actions: read` on the job that runs this Action.
+      Evidence manifest written by `tsumikai evidence manifest` in the job that produced the JUnit,
+      SARIF or hypotheses files. Checking it needs `permissions: actions: read` on the job that runs
+      this Action.
     required: false
   environment:
     description: Target environment (deployment gate).
@@ -59,6 +65,7 @@ runs:
         TSUMIKAI_JUNIT: ${{ inputs.junit }}
         TSUMIKAI_PLAN: ${{ inputs.tf-plan }}
         TSUMIKAI_FINDINGS: ${{ inputs.findings }}
+        TSUMIKAI_HYPOTHESES: ${{ inputs.hypotheses }}
         TSUMIKAI_MANIFEST: ${{ inputs.evidence-manifest }}
         # the token is only handed over when there is a manifest to check with the GitHub API
         TSUMIKAI_GITHUB_TOKEN: ${{ inputs.evidence-manifest != '' && github.token || '' }}
@@ -72,6 +79,7 @@ runs:
         [ -n "$TSUMIKAI_JUNIT" ] && args+=(--junit "$TSUMIKAI_JUNIT")
         [ -n "$TSUMIKAI_PLAN" ] && args+=(--tf-plan "$TSUMIKAI_PLAN")
         [ -n "$TSUMIKAI_FINDINGS" ] && args+=(--findings "$TSUMIKAI_FINDINGS")
+        [ -n "$TSUMIKAI_HYPOTHESES" ] && args+=(--hypotheses "$TSUMIKAI_HYPOTHESES")
         [ -n "$TSUMIKAI_MANIFEST" ] && args+=(--evidence-manifest "$TSUMIKAI_MANIFEST")
         [ -n "$TSUMIKAI_ENV" ] && args+=(--environment "$TSUMIKAI_ENV")
         [ -n "$TSUMIKAI_REVIEWED_BY" ] && args+=(--reviewed-by "$TSUMIKAI_REVIEWED_BY")
