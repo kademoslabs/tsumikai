@@ -238,6 +238,7 @@ Recipes for each CI system, the deployment gate and scheduled reviews:
 | `tsumikai controls [ID]` | List the control catalogue, or show one control in full. |
 | `tsumikai story` | Security acceptance criteria for story refinement. |
 | `tsumikai baseline` | Record today's open threats as owned, dated debt. |
+| `tsumikai promote` | Write a scenario a reviewer accepted into the model. |
 | `tsumikai init` | Scaffold `.tsumikai/`. |
 | `tsumikai hypothesize` | Optional scenario agent (below). |
 
@@ -305,6 +306,10 @@ scenario must point at a line the agent actually read, or it is dropped.
 It needs `pip install "tsumikai[ai]"` and Anthropic credentials. It **sends the source it reads to the
 Claude API**, so it runs only when you invoke it. Files that commonly hold credentials are never sent.
 [Details](docs/agents.md#the-built-in-scenario-agent)
+
+When a reviewer agrees a scenario is real, `tsumikai promote` writes it into the model. From then on
+it is raised on every run, a passing test bound to it clears it, and a failing one turns the result
+red. [Details](docs/model.md#accepted-threats)
 
 Scenarios can come from any agent or person. Policy can require that they come from a separate,
 approved CI job, so the agent that wrote a change is not the only one asked what could go wrong with

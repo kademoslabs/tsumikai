@@ -180,6 +180,72 @@ the rest of the model, these definitions are read from the target branch. A cont
 evidence only through a passing test bound to it on an invariant: it has no code markers, and the
 route rules do not use it. `tsumikai controls` lists it with the built-in ones.
 
+## Accepted threats
+
+A hypothesis is a proposal. It can ask for review once, and it is gone on the next run unless someone
+supplies it again. When a reviewer agrees that a proposed scenario is real, promote it into the model.
+It then stays: tsumikai raises it on every run until a test shows it is dealt with.
+
+```bash
+tsumikai promote hypotheses.json                       # list the scenarios in the file
+tsumikai promote hypotheses.json --pick 1 \
+    --control CTL-TENANT-ISOLATION --accepted-by @acme/appsec
+```
+
+The command adds one entry under `threats:` in `.tsumikai/model.yaml` and leaves the rest of the file,
+comments included, as it was. You can also write the entry by hand:
+
+```yaml
+threats:
+  - id: THR-001
+    element: "route:GET /exports/{export_id}/download"
+    title: "Signed link outlives the caller's permission"
+    severity: high
+    scenario: "A member removed from a tenant keeps a link issued earlier and still downloads the export."
+    impact: "Data leaves the tenant after access was withdrawn."
+    control: CTL-TENANT-ISOLATION        # built-in, or one of your own under `controls`
+    accepted_by: "@acme/appsec"
+    accepted_on: "2026-12-23"
+    proposed_by: "tsumikai hypothesize (claude-opus-5-5)"
+```
+
+`id`, `element`, `title`, `control` and `accepted_by` are required. `proposed_by` is kept as a record
+of where the idea came from. It is a claim and nothing checks it. What makes the threat part of the
+model is `accepted_by` and the review of the model change.
+
+**What clears it.** A passing test bound to the control on the threat itself:
+
+```python
+@pytest.mark.tsumikai(control="CTL-TENANT-ISOLATION", element="threat:THR-001")
+def test_old_link_is_refused_after_removal(client): ...
+```
+
+In other languages, put `tsumikai: verifies CTL-TENANT-ISOLATION on threat:THR-001` in a comment above
+the test. A test bound to the same control on the route does not count. That test was written for a
+different question.
+
+**What it does to a result.**
+
+| State | Result |
+|---|---|
+| A bound test passes | Dealt with. |
+| A bound test fails | Red. |
+| No test yet, and the change touches the threat's element | Amber, for severities at or above your review threshold. |
+| No test yet, and the change does not touch the element | Listed as existing debt. Policy `existing_debt` can change this. |
+
+This is the difference from a hypothesis. A hypothesis can never turn a result red, because nobody has
+agreed it is real. An accepted threat can, because someone has, and a test has shown the control fails.
+
+**A change cannot accept its own threat.** The model is read from the target branch. An entry added in
+a pull request is a proposal until the model's owners merge it.
+
+**The same scenario proposed again** for the same element, with the same title, is not raised again as
+a hypothesis. The report notes which accepted threat covers it. An agent that words the title
+differently will raise it again. `tsumikai hypothesize` is told which threats are already accepted.
+
+To reject a scenario instead, a reviewer clears the run with `--reviewed-by`. Nothing is recorded in
+the model for a rejected scenario.
+
 ## Keep four different records distinct
 
 | Record | Use it when | What ends it |

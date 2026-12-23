@@ -383,6 +383,14 @@ def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, pla
                                    "flows": inv_flows, "components": comp_ids,
                                    "boundaries": sorted({b for fid in inv_flows for b in arch.crossing(fid)})})
 
+    for d in cfg.model.get("threats") or []:
+        target = a.elements.get(str(d.get("element")))
+        digest = hashlib.sha256("|".join([target.digest if target else "", json.dumps(d, sort_keys=True, default=str)])
+                                .encode()).hexdigest()
+        eid = f"threat:{d['id']}"
+        a.elements[eid] = Element(eid, "threat", str(d["id"]), f"{DIR}/model.yaml", 0, digest,
+                                  {"thr": d, "target": target})
+
     tests: dict = {}
     seen = set()
     for b in a.bindings:
@@ -402,7 +410,7 @@ def analyse(tree, cfg: Config, junit: Junit | None, assume_tests_pass: bool, pla
     ctx = rules.Ctx(cfg, tests)
     for el in a.elements.values():
         {"route": rules.route_rules, "tf": rules.tf_rules, "workflow": rules.workflow_rules,
-         "invariant": rules.invariant_rules}[el.kind](ctx, el)
+         "invariant": rules.invariant_rules, "threat": rules.threat_rules}[el.kind](ctx, el)
     a.threats, a.matrix, a.unknowns = ctx.threats, ctx.matrix, ctx.unknowns
     return a
 
@@ -566,7 +574,12 @@ def _sarif(path: str, head_sha: str, changed: set, cfg: Config, notes: list, can
     return out
 
 
-def _hypotheses(path: str, changed_elements: dict, cfg: Config, record: dict | None = None) -> list:
+def _title_key(title) -> str:
+    return " ".join(str(title or "").lower().split())
+
+
+def _hypotheses(path: str, changed_elements: dict, cfg: Config, record: dict | None = None,
+                notes: list | None = None) -> list:
     """Scenarios proposed by an AI or a person. They can ask for review; they can never fail the gate.
     `proposed_by` is what the file says about its author. `record` is the file's provenance: who
     produced it, as far as that could be checked."""
@@ -579,8 +592,15 @@ def _hypotheses(path: str, changed_elements: dict, cfg: Config, record: dict | N
     else:
         origin = Evidence("unknown", "where the file was produced is not established: no evidence manifest "
                           "lists it", path)
+    accepted = {(str(d.get("element")), _title_key(d.get("title"))): d["id"] for d in cfg.model.get("threats") or []}
     for h in json.load(open(path)):
         eid, rid = h["element"], "HYP-" + re.sub(r"\W+", "-", h["title"].lower())[:40]
+        if (eid, _title_key(h["title"])) in accepted:
+            if notes is not None:
+                notes.append(f"Scenario \"{provenance.clean(h['title'], 80)}\" on `{eid}` is already in the model "
+                             f"as accepted threat {accepted[(eid, _title_key(h['title']))]}, so it is not raised "
+                             "again as a hypothesis.")
+            continue
         sev = h.get("severity") if h.get("severity") in ("low", "medium", "high", "critical") else "medium"
         who = provenance.clean(h["proposed_by"], 80) if h.get("proposed_by") else ""
         t = Threat(rid, h.get("stride") or ["Unclassified"], h["title"], eid, h.get("file", ""), h.get("line", 0),
@@ -613,6 +633,19 @@ def _remediation(t: Threat, el: Element | None, elements: dict, cfg: Config) -> 
     r = {"control": t.control_id, "name": c["name"], "where": f"{t.file}:{t.line}" if t.line else t.file,
          "enforce": c["enforce"], "acceptance": c["acceptance"], "cwe": c.get("cwe"),
          "mitigation": c.get("mitigation"), "residual": c.get("residual")}
+    if el is not None and el.kind == "threat":
+        target = el.props["target"]
+        r["where"] = (f"{target.file}:{target.line}" if target is not None
+                      else f"{DIR}/model.yaml (`{el.props['thr'].get('element')}` is not in this revision)")
+        r["enforce"] = f"Against this accepted threat: {t.scenario} {c['enforce']}"
+        r["test"] = (f"# tsumikai: verifies {t.control_id} on {el.id}\n"
+                     "<a test that attempts the scenario above and asserts it is refused>")
+        r["test_lang"] = ""
+        r["clears"] = (f"A test bound to {t.control_id} on `{el.id}` passes in the JUnit evidence for this revision"
+                       + (" (the failing one passes)." if t.status == "failed" else "."))
+        r["exception"] = (f"Or: a time-boxed exception for `{t.fingerprint}` in {DIR}/exceptions.yaml, merged to "
+                          "the base branch first, with approver, owner, reason and expiry.")
+        return r
     if el is not None and el.kind == "invariant":
         inv = el.props["inv"]
         r["where"] = ", ".join((el.props["routes"] + el.props["files"])[:8]) or f"{DIR}/model.yaml"
@@ -955,7 +988,7 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
     if hypotheses_path:
         for h in json.load(open(hypotheses_path)):
             proposers.add(provenance.clean(h.get("proposed_by"), 80) if h.get("proposed_by") else "not stated")
-        for t in _hypotheses(hypotheses_path, diff, cfg, hyp_record):
+        for t in _hypotheses(hypotheses_path, diff, cfg, hyp_record, notes):
             threats[t.fingerprint] = t
     hyp_policy = cfg.policy["evidence"]["hypotheses"]
     hyp_state = hyp_record["state"] if hyp_record else None
@@ -1322,7 +1355,8 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
             "routes_changed_directly": sorted(direct),
             "routes_affected_indirectly": sorted(indirect, key=lambda r: r["route"]),
             "routes_removed": [e[6:] for e in removed if e.startswith("route:")],
-            "other_elements_changed": sorted(e for e in diff if not e.startswith(("route:", "invariant:"))),
+            "other_elements_changed": sorted(e for e in diff if not e.startswith(("route:", "invariant:", "threat:"))),
+            "accepted_threats_affected": sorted(e[7:] for e in diff if e.startswith("threat:")),
             "invariants_affected": sorted(e[10:] for e in diff if e.startswith("invariant:")),
             "controls_required": len(scoped),
             "controls_verified": sum(1 for t in scoped if t.status == "verified"),
@@ -1349,6 +1383,11 @@ def run(head, base, cfg: Config, *, head_sha: str = "", junit_paths: list | None
                             "hypotheses": hypotheses_path, "reviewed_by": reviewed_by},
         "provenance": prov,
         "hypotheses": hyp_out,
+        "accepted_threats": [{"id": el.name, "element": str(el.props["thr"].get("element")),
+                              "title": str(el.props["thr"].get("title")), "control": el.props["thr"].get("control"),
+                              "accepted_by": el.props["thr"].get("accepted_by"),
+                              "status": next((t.status for t in threats.values() if t.element_id == el.id), None)}
+                             for el in H.elements.values() if el.kind == "threat"],
         "gate_items": sorted(gate_items, key=lambda g: g["level"]),
         "model_diff": [{"id": el.id, "kind": el.kind, "change": diff[el.id], "file": el.file, "line": el.line,
                         "facts": [{"fact": f, "state": s} for f, s in el.facts]} for el in touched]

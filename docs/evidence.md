@@ -43,7 +43,7 @@ def test_get_export_denies_other_tenant(client, tenant_a_token, tenant_b_token, 
 |---|---|
 | `control` | A control ID from the catalogue. |
 | `route` | `METHOD /path`, as tsumikai extracts it. |
-| `element` | Instead of `route`, any element ID: `invariant:INV-TENANT-001`, `tf:aws_s3_bucket.exports`. |
+| `element` | Instead of `route`, any element ID: `invariant:INV-TENANT-001`, `threat:THR-001`, `tf:aws_s3_bucket.exports`. |
 | `junit` | Optional. The exact JUnit testcase, as `CLASSNAME::NAME`. |
 
 In any language, a comment directly above the test:
@@ -144,6 +144,9 @@ The file is a JSON list:
 them in, with a line its agent read.
 
 `element` and `title` are required. `severity` defaults to `medium`.
+
+A hypothesis lasts for one run. When a reviewer agrees a scenario is real, `tsumikai promote` writes it
+into the model as an [accepted threat](model.md#accepted-threats), which a bound test must then clear.
 
 Add `"proposed_by": "name of the agent or person"` to say who wrote a scenario. It is shown with the
 scenario and marked as a claim: nothing checks it. To record which job actually produced the file, and

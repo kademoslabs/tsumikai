@@ -230,8 +230,10 @@ def build_prompt(result: dict, ws: Workspace) -> tuple[str, list]:
     known = {}
     for t in result["threats"]:
         known.setdefault(t["element_id"], []).append(f"{t['title']} [{t['status']}]")
+    for d in result.get("accepted_threats") or []:
+        known.setdefault(d["element"], []).append(f"{d['title']} [accepted into the model as {d['id']}]")
     for e in result["model_diff"]:
-        if e["change"] == "removed":
+        if e["change"] == "removed" or e["id"].startswith("threat:"):
             continue
         ids.append(e["id"])
         excerpt, lines = "", ws.text(e["file"])

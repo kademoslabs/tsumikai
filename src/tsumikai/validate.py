@@ -15,7 +15,9 @@ from .extract_python import check_text
 from .model import SENSITIVITY, SEVERITIES
 
 MODEL_KEYS = {"version", "service", "assets", "routes", "conventions", "assumptions", "invariants", "scope",
-              "controls", "components", "flows", "trust_boundaries"}
+              "controls", "components", "flows", "trust_boundaries", "threats"}
+THREAT_KEYS = {"id", "element", "title", "stride", "severity", "scenario", "impact", "control", "accepted_by",
+               "accepted_on", "proposed_by", "cites"}
 COMPONENT_KEYS = {"id", "type", "name", "paths", "description"}
 FLOW_KEYS = {"id", "source", "destination", "data", "origin", "confidence", "description"}
 BOUNDARY_KEYS = {"id", "name", "components", "description"}
@@ -229,6 +231,44 @@ def check(cfg: Config) -> tuple[list, list]:
             except ValueError as e:
                 err.append((M, f + ".required_controls", str(e)))
         enum(M, f + ".severity", inv.get("severity"), SEVERITIES)
+    accepted = m.get("threats") or []
+    if not isinstance(accepted, list):
+        err.append((M, "threats", "must be a list of accepted threats"))
+        accepted = []
+    seen = set()
+    for i, d in enumerate(accepted):
+        f = f"threats[{i}]"
+        if not isinstance(d, dict):
+            err.append((M, f, "must be a mapping with id, element, title, control and accepted_by"))
+            continue
+        for k in sorted(set(d) - THREAT_KEYS):
+            err.append((M, f"{f}.{k}", "unknown key (misspelt? it would be ignored)"))
+        tid = d.get("id")
+        if not isinstance(tid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", tid):
+            err.append((M, f + ".id", "missing or not a plain id such as THR-001"))
+        elif tid in seen:
+            err.append((M, f + ".id", f"duplicate threat id `{tid}`"))
+        seen.add(tid)
+        el = d.get("element")
+        if not isinstance(el, str) or not re.match(r"^(route|tf|workflow):.", el):
+            err.append((M, f + ".element", "missing: the element the threat sits on, written as in the report, "
+                        "for example \"route:GET /exports/{export_id}/download\""))
+        if not d.get("title"):
+            err.append((M, f + ".title", "missing: a short name for the threat"))
+        if not d.get("control"):
+            err.append((M, f + ".control", "missing: the control that answers this threat. Without one, nothing "
+                        "can show the threat is dealt with"))
+        elif d["control"] not in controls:
+            err.append((M, f + ".control", f"`{d['control']}` is not a control in the catalogue or under "
+                        "`controls` in this model"))
+        if not d.get("accepted_by"):
+            err.append((M, f + ".accepted_by", "missing: who agreed this threat is real. A threat nobody "
+                        "accepted is a hypothesis, and belongs in a hypotheses file"))
+        enum(M, f + ".severity", d.get("severity"), SEVERITIES)
+        for s in d.get("stride") or []:
+            enum(M, f + ".stride", s, STRIDE)
+        if not d.get("scenario"):
+            warn.append((M, f + ".scenario", "empty: reviewers cannot tell what a bound test should attempt"))
 
     # ---- policy
     p = cfg.policy_raw

@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import compose
-from .config import Config
+from .config import DIR, Config
 from .extract_iac import Expr
 from .model import SEVERITIES, Element, Evidence, Threat, fingerprint
 
@@ -216,6 +216,35 @@ def invariant_rules(ctx: Ctx, el: Element):
                 "passes its own checks.", sev, lead, status,
                 "confirmed" if status in ("verified", "failed") else "unresolved", ev, why=stmt,
                 requires=requires, alternatives=[] if single else controls)
+
+
+def threat_rules(ctx: Ctx, el: Element):
+    """A threat scenario a reviewer accepted into the model. Someone proposed it (an agent or a person);
+    an owner agreed it is real and named the control that answers it. From then on it is part of the
+    model: it counts only through a passing test bound to that control on the threat itself, and a
+    failing test blocks. A change to the element it sits on re-opens it while it is unverified."""
+    d, target = el.props["thr"], el.props["target"]
+    control, where = str(d["control"]), f"{DIR}/model.yaml threats/{d['id']}"
+    title = " ".join(str(d.get("title") or "").split())
+    el.facts.append((f"accepted threat on `{d.get('element')}`: {title}", "owner-confirmed"))
+    el.facts.append((f"accepted by {d.get('accepted_by')}" + (f" on {d['accepted_on']}" if d.get("accepted_on") else ""),
+                     "owner-confirmed"))
+    if d.get("proposed_by"):
+        el.facts.append((f"first proposed by {d['proposed_by']}, as recorded when it was accepted", "unknown"))
+    if target is None:
+        el.facts.append((f"`{d.get('element')}` is not in this revision: the threat applies to nothing here", "unknown"))
+    status, ev, bound = test_state(ctx, control, el)
+    if not status:
+        ev.append(Evidence("missing", f"no passing test is bound to {control} on `{el.id}`"
+                           + (" (the bound test earned no credit)" if bound else "")))
+    ev.append(Evidence("owner-confirmed", f"accepted into the model by {d.get('accepted_by')}"
+                       + (f" on {d['accepted_on']}" if d.get("accepted_on") else ""), where))
+    cdef = ctx.cfg.catalog["controls"].get(control) or {}
+    ctx.add(el, "TM-ACCEPTED", list(d.get("stride") or cdef.get("stride") or ["Unclassified"]), title,
+            " ".join(str(d.get("scenario") or title).split()),
+            " ".join(str(d.get("impact") or "The accepted scenario can be carried out.").split()),
+            d.get("severity") if d.get("severity") in SEVERITIES else "high", control,
+            status or "not_evidenced", "confirmed" if status else "unresolved", ev, why=title)
 
 
 def route_rules(ctx: Ctx, el: Element):

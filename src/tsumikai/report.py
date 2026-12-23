@@ -109,6 +109,7 @@ def impact_lines(r: dict) -> list:
             ("Routes removed", len(i["routes_removed"])),
             ("Cloud resources and workflows changed", len(i["other_elements_changed"])),
             ("Invariants affected", len(i["invariants_affected"])),
+            ("Accepted threats affected", len(i["accepted_threats_affected"])),
             ("Controls that apply to what changed", i["controls_required"]),
             ("… proven by a passing bound test", i["controls_verified"]),
             ("… seen in code or owner-confirmed", i["controls_observed"]),
@@ -140,6 +141,8 @@ def impact(r: dict) -> str:
         o += ["", "Cloud resources and workflows"] + [f"  {x}" for x in i["other_elements_changed"]]
     if i["invariants_affected"]:
         o += ["", "Invariants whose flow changed"] + [f"  {x}" for x in i["invariants_affected"]]
+    if i["accepted_threats_affected"]:
+        o += ["", "Accepted threats whose element changed"] + [f"  {x}" for x in i["accepted_threats_affected"]]
     o += ["", f"Outstanding: {len(r['gate_items'])}"]
     for grp in _grouped(r["gate_items"]):
         g = grp[0]

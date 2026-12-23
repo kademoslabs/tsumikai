@@ -91,6 +91,10 @@ An agent should not be the only one to say what could go wrong with its own chan
 that the scenarios come from a separate, approved CI job, and tsumikai checks with the CI provider that
 they did. See [Independent scenarios](provenance.md#independent-scenarios).
 
+A hypothesis lasts for one run. When a reviewer agrees a scenario is real, `tsumikai promote` writes it
+into the model, where a bound test must clear it. See [Accepted threats](model.md#accepted-threats).
+The agent proposes; a person accepts; a test proves. The agent never edits the model.
+
 ## The built-in scenario agent
 
 `tsumikai hypothesize` is a built-in agent for this job. It is optional, it is the only command that

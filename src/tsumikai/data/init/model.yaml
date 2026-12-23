@@ -99,5 +99,17 @@ controls: {}
 #    enforce: The link names one object, expires within minutes and is issued only after the ownership check.
 #    acceptance: ["A link for tenant A's export cannot fetch tenant B's.", "An expired link is refused."]
 
+# Threat scenarios a reviewer accepted into the model. `tsumikai promote` writes these from a hypotheses
+# file. Each counts only through a passing test bound to its control on the threat itself
+# (pytest: element="threat:THR-001"; other languages: `tsumikai: verifies CTL-X on threat:THR-001`).
+threats: []
+#  - id: THR-001
+#    element: "route:GET /exports/{export_id}/download"
+#    title: "Signed link outlives the caller's permission"
+#    severity: high
+#    scenario: "A member removed from a tenant keeps a link issued earlier and still downloads the export."
+#    control: CTL-TENANT-ISOLATION
+#    accepted_by: "@appsec"
+
 scope:
   ignore: []                    # paths owners assert are out of scope, e.g. ["docs/**", "frontend/**"]
