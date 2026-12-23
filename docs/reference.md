@@ -28,7 +28,7 @@ Commands, exit codes, configuration, threat rules and the JSON output.
 | `tsumikai story [--control ID]…` | Print security acceptance criteria for story refinement. |
 | `tsumikai baseline [--repo DIR] [--junit FILE]…` | Write `.tsumikai/baseline.yaml` from today's open threats. |
 | `tsumikai init [--repo DIR]` | Scaffold `.tsumikai/`. Keeps files that exist. |
-| `tsumikai hypothesize [--out FILE] [--model ID]` | Optional. Ask Claude for scenarios the rules may have missed. Sends excerpts of changed files to the Claude API. |
+| `tsumikai hypothesize [--out FILE] [--trace FILE] [--max-steps N] [--exclude GLOB] [--effort LEVEL] [--model ID] [--verbose]` | Optional. An agent reads the repository with read-only tools and proposes scenarios the rules may have missed. Sends the source it reads to the Claude API. [Details](agents.md#the-built-in-scenario-agent) |
 
 `explain`, `coverage` and `impact` take the same scope and evidence flags as `check`. With no base given
 or detected, `explain` and `coverage` review the whole repository.

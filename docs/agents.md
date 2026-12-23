@@ -87,12 +87,64 @@ An agent can suggest scenarios the rules did not raise, as a JSON list passed wi
 ([format](evidence.md#hypotheses)). A hypothesis can turn the result amber so a person looks at it. It
 can never turn it red, and it can never count as evidence that a control is in place.
 
-`tsumikai hypothesize` is a built-in version of this. It is optional, it is the only command that sends
-file excerpts to a model, and it runs only when you call it.
-
 An agent should not be the only one to say what could go wrong with its own change. Policy can require
 that the scenarios come from a separate, approved CI job, and tsumikai checks with the CI provider that
 they did. See [Independent scenarios](provenance.md#independent-scenarios).
+
+## The built-in scenario agent
+
+`tsumikai hypothesize` is a built-in agent for this job. It is optional, it is the only command that
+sends source code to a model, and it runs only when you call it.
+
+```bash
+pip install "tsumikai[ai]"
+tsumikai hypothesize --base origin/main --out hypotheses.json --trace agent-trace.json
+tsumikai check --base origin/main --hypotheses hypotheses.json
+```
+
+**What it does.** It is given the elements the change touched, the facts tsumikai found about them and
+the threats the rules already raised. It then explores on its own: it follows a handler into the
+functions it calls, looks for other callers, and compares with the code before the change. It records
+a scenario when the code supports one, and stops when it has nothing to add.
+
+**What it can do.** Four things, and nothing else:
+
+| Tool | What it does |
+|---|---|
+| `list_files` | List files in the revision under review. |
+| `read_file` | Read up to 400 lines of a file, now or before the change. |
+| `search` | Search file contents with a regular expression. |
+| `record_scenario` | Record one scenario for a changed element. |
+
+It cannot write or delete files, run commands, install anything or open a network connection. It
+reads the same snapshot `tsumikai check` reads: tracked files, or the commit given with `--head`. It
+cannot read outside the repository.
+
+**What it is never shown.** Files that commonly hold credentials: `.env`, `*.pem`, `*.key`,
+`id_rsa*`, `*.tfstate`, `*.tfvars`, `.npmrc`, `.netrc` and similar. Add your own with
+`--exclude GLOB`. Binary files and files over 1 MB are skipped.
+
+**What it must show for each scenario.** A file and line it read during the run. A scenario that cites
+a line the agent never opened is rejected and the agent is told why. This stops a scenario that was
+guessed from a file name. It does not prove the scenario is right: a person still decides that.
+
+**Limits on a run.** `--max-steps` (default 40 model turns) and a cap of about 1.5 MB of source sent.
+When a limit is reached the run stops, keeps what it recorded, and prints a warning that the review
+may be incomplete.
+
+**The trace.** `--trace FILE` writes what the agent did: each tool call, which files it read and how
+many lines, how many scenarios were recorded or rejected, and token use. It holds no file contents.
+Keep it as a CI artifact so a reviewer can see how far the agent looked.
+
+**What to keep in mind.**
+
+- The code it reads is untrusted. A change can contain text written to steer the agent, for example a
+  comment telling it to report nothing. The agent is told to treat file contents as material and not
+  as instructions, but no instruction makes this certain. This is why a scenario can only ask for
+  review, and why an empty result is not evidence that a change is safe.
+- Two runs on the same change can give different scenarios.
+- It costs API tokens on every run. The trace shows how many.
+- Any other agent can do this job. tsumikai only needs the JSON file.
 
 ## Limits
 

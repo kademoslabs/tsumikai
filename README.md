@@ -239,7 +239,7 @@ Recipes for each CI system, the deployment gate and scheduled reviews:
 | `tsumikai story` | Security acceptance criteria for story refinement. |
 | `tsumikai baseline` | Record today's open threats as owned, dated debt. |
 | `tsumikai init` | Scaffold `.tsumikai/`. |
-| `tsumikai hypothesize` | Optional AI pass (below). |
+| `tsumikai hypothesize` | Optional scenario agent (below). |
 
 <p align="center">
   <img
@@ -296,10 +296,15 @@ and never red. [Details](docs/evidence.md#scanner-findings)
 
 ### Optional AI pass
 
-`tsumikai hypothesize --out h.json` asks Claude for scenarios the rules may have missed on the changed
-elements, and `tsumikai check --hypotheses h.json` feeds them to the gate as hypotheses. It needs
-`pip install "tsumikai[ai]"` and Anthropic credentials. It **sends excerpts of the changed source files
-to the Claude API**, so it runs only when you invoke it.
+`tsumikai hypothesize --out h.json` runs an agent that looks for scenarios the rules may have missed on
+the changed elements. It starts from the change, then reads and searches the rest of the repository to
+follow the code. It can only read: it cannot write files, run commands or reach the network. Each
+scenario must point at a line the agent actually read, or it is dropped.
+`tsumikai check --hypotheses h.json` feeds the result to the gate as hypotheses.
+
+It needs `pip install "tsumikai[ai]"` and Anthropic credentials. It **sends the source it reads to the
+Claude API**, so it runs only when you invoke it. Files that commonly hold credentials are never sent.
+[Details](docs/agents.md#the-built-in-scenario-agent)
 
 Scenarios can come from any agent or person. Policy can require that they come from a separate,
 approved CI job, so the agent that wrote a change is not the only one asked what could go wrong with

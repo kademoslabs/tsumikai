@@ -136,8 +136,12 @@ The file is a JSON list:
 [{"element": "route:GET /exports/{export_id}/download",
   "title": "Signed link outlives the caller's permission",
   "stride": ["Elevation of privilege"], "severity": "high",
-  "scenario": "…", "impact": "…", "rationale": "…"}]
+  "scenario": "…", "impact": "…", "rationale": "…",
+  "file": "app/main.py", "line": 47}]
 ```
+
+`file` and `line` are optional and say where the scenario applies. `tsumikai hypothesize` always fills
+them in, with a line its agent read.
 
 `element` and `title` are required. `severity` defaults to `medium`.
 

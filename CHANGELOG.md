@@ -5,12 +5,24 @@ Notable changes to tsumikai, newest first. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); while the version is below 1.0, a minor
 release may change a decision or an output format, and the entry will say so.
 
-## [0.6.0] - 2026-12-22
+## [0.6.0] - 2026-12-23
 
 Threat scenarios record who proposed them, and policy can require that they come from an approved,
-independent job. Decisions change only for a policy that sets `evidence.hypotheses.required`.
+independent job. `tsumikai hypothesize` is now an agent that reads the repository. Decisions change
+only for a policy that sets `evidence.hypotheses.required`.
 
 ### Added
+
+- **`tsumikai hypothesize` is an agent.** It starts from the changed elements, then lists, reads and
+  searches files in the revision under review to follow the code, and can compare with the code
+  before the change. It has no tool that writes, runs a command or reaches the network.
+- Each scenario from the agent names a `file` and `line`. A scenario citing a line the agent did not
+  read is rejected.
+- Files that commonly hold credentials (`.env`, `*.pem`, `*.tfstate` and similar) are never shown to
+  the agent. `--exclude GLOB` withholds more.
+- `--trace FILE` records what the agent did: tool calls, files read, scenarios recorded and rejected,
+  and token use. It holds no file contents.
+- `--max-steps`, `--effort` and `--verbose` for `hypothesize`.
 
 - **A hypotheses file can be listed in an evidence manifest** (`tsumikai evidence manifest
   --hypotheses FILE`), so the report shows which workflow and job produced it. It is checked against
@@ -24,6 +36,13 @@ independent job. Decisions change only for a policy that sets `evidence.hypothes
 - The JSON decision has a `hypotheses` object: `required`, `file`, `provenance`, `proposed_by` and
   `satisfied`.
 - The GitHub Action has a `hypotheses` input.
+
+### Changed
+
+- `tsumikai hypothesize` sends the source its agent reads to the Claude API, where it used to send
+  only excerpts around the changed lines. It makes several API requests per run, not one.
+- A failed `hypothesize` run (no SDK, API error, declined request) exits with `3` and writes no file.
+  It used to exit with `1`.
 
 ### Unchanged
 
