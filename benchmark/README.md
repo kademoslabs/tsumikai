@@ -234,7 +234,7 @@ What to keep in mind when the numbers arrive:
 - Even a found flaw only asks for review. A person decides whether it is real.
 
 ```bash
-pip install "tsumikai[ai]"
+pip install anthropic pyyaml                       # the script uses the tsumikai in the checkout
 python tsumikai/benchmark/agent_bench.py check     # no API calls: confirms the 18 cases are well formed
 python tsumikai/benchmark/agent_bench.py run --runs 3
 ```

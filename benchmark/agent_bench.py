@@ -42,9 +42,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-try:
-    import tsumikai  # noqa: F401
-except ImportError:  # running from a checkout that is not installed
+if (HERE.parent / "src" / "tsumikai").is_dir():
+    # in a checkout, measure the checkout: an older tsumikai installed from PyPI must not be picked up
     sys.path.insert(0, str(HERE.parent / "src"))
 
 from tsumikai import __version__, ai, engine, validate  # noqa: E402
