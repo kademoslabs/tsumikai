@@ -303,7 +303,7 @@ follow the code. It can only read: it cannot write files, run commands or reach 
 scenario must point at a line the agent actually read, or it is dropped.
 `tsumikai check --hypotheses h.json` feeds the result to the gate as hypotheses.
 
-It needs `pip install "tsumikai[ai]"` and Anthropic credentials. It **sends the source it reads to the
+It needs `pip install "tsumikai[ai]"` and an Anthropic API key in `ANTHROPIC_API_KEY`. It **sends the source it reads to the
 Claude API**, so it runs only when you invoke it. Files that commonly hold credentials are never sent.
 [Details](docs/agents.md#the-built-in-scenario-agent)
 

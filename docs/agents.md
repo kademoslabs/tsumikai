@@ -149,9 +149,10 @@ Keep it as a CI artifact so a reviewer can see how far the agent looked.
 - Two runs on the same change can give different scenarios.
 - It costs API tokens on every run. The trace shows how many.
 - Any other agent can do this job. tsumikai only needs the JSON file.
-- How well it finds real flaws has not been measured yet. The test is written
-  ([benchmark](../benchmark/README.md#a-third-test-for-the-optional-agent)) and its results will be
-  published when it has been run.
+- It does not yet tell a problem this change introduced from one the code already had. In our
+  [first test](../benchmark/README.md#a-third-test-for-the-optional-agent) it found 10 of 12 planted
+  flaws, and it also raised a serious scenario on 5 of 6 harmless changes, each about a real weakness
+  that was already there. Run it as advisory, not as a required step.
 
 ## Limits
 

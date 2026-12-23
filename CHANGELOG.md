@@ -27,7 +27,10 @@ reviewer accepts can be promoted into the model. Decisions change only for a pol
 - The JSON decision has `accepted_threats`, and `impact.accepted_threats_affected`.
 - **A benchmark for the agent** (`benchmark/agent_bench.py`): 12 flawed changes the rules cannot
   see and 6 harmless ones, on a small service written for the purpose, scored from the agent's
-  output. The cases are committed; it has not been run yet, so there are no results to report.
+  output. First run: 10 of 12 flawed changes found, and a false alarm on 5 of 6 harmless ones,
+  each about a real weakness that was already in the code. The agent does not yet tell a new
+  problem from an existing one, so treat it as advisory.
+- The agent's trace counts input tokens served from the API's cache.
 
 - **`tsumikai hypothesize` is an agent.** It starts from the changed elements, then lists, reads and
   searches files in the revision under review to follow the code, and can compare with the code

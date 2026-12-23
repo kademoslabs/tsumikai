@@ -94,3 +94,38 @@ def test_check_command_makes_no_api_call(monkeypatch, capsys):
     monkeypatch.setattr(bench.ai, "_client", lambda: pytest.fail("check must not create an API client"))
     assert bench.main(["check"]) == 0
     assert "18 case(s), 0 problem(s)." in capsys.readouterr().out
+
+
+def test_run_saves_after_every_case_and_stops_when_the_account_cannot_continue(tmp_path, monkeypatch, capsys):
+    import json
+    monkeypatch.setattr(bench.ai, "_client", lambda: object())
+    calls = []
+
+    def fake(case, work, client=None, **opts):
+        calls.append(case["name"])
+        row = {"case": case["name"], "kind": case["kind"], "follow": case["follow"]}
+        if len(calls) == 3:
+            return {**row, "error": "the Claude API request failed (BadRequestError: 400 Your credit balance is too low"}
+        return {**row, "score": {"outcome": "found", "would_hold": True}, "scenarios": [],
+                "trace": {"steps": 5, "stopped": "finished",
+                          "usage": {"input_tokens": 10, "cache_read_input_tokens": 9000, "output_tokens": 500}}}
+
+    monkeypatch.setattr(bench, "run_case", fake)
+    out = tmp_path / "r.json"
+    assert bench.main(["run", "--runs", "2", "--out", str(out)]) == 0
+    saved = json.loads(out.read_text())
+    assert len(calls) == 3 and len(saved["rows"]) == 2            # nothing was attempted after the refusal
+    assert saved["complete"] is False and "credit balance" in saved["stopped_because"]
+    assert saved["summary"]["errors"] == 0 and saved["summary"]["mean_tokens"] == 9510
+    assert "Stopped after 2 of 36 run(s)" in capsys.readouterr().err
+
+
+def test_first_run_record_is_kept_as_written():
+    import json
+    first = json.loads((Path(bench.__file__).parent / "agent-first-run.json").read_text())
+    done = [r for r in first["rows"] if "error" not in r]
+    run1 = [r for r in done if r["run"] == 1]
+    assert len(first["rows"]) == 54 and len(done) == 23 and len(run1) == 18
+    flaws = [r for r in run1 if r["kind"] == "flaw"]
+    assert sum(r["score"]["outcome"] == "found" for r in flaws) == 10
+    assert sum(r["score"]["outcome"] == "false alarm" for r in run1 if r["kind"] == "harmless") == 5

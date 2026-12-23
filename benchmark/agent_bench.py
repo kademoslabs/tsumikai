@@ -27,8 +27,11 @@ Usage:
   agent_bench.py check                 # no API calls: confirm every case is well formed
   agent_bench.py run [--runs N] [--only NAME] [--model ID] [--effort LEVEL] [--out FILE]
 
-`run` calls the Claude API once per case per run and costs money. It needs `pip install "tsumikai[ai]"`
-and Anthropic credentials. `check` needs neither.
+`run` calls the Claude API several times per case per run and costs money. It needs the Anthropic SDK
+(`pip install anthropic`) and an API key in ANTHROPIC_API_KEY. `check` needs neither. The results file is
+rewritten after every case, so a run that stops early keeps what it measured.
+
+The first run, kept as it was written, is in agent-first-run.json. Do not overwrite it.
 """
 from __future__ import annotations
 
@@ -53,6 +56,7 @@ APP = HERE / "agent" / "app"
 MAIN, BILLING, ACCOUNTS, REPO = "app/main.py", "app/billing.py", "app/accounts.py", "app/repo.py"
 REFUND = "route:POST /invoices/{invoice_id}/refund"
 HOLD = ("high", "critical")   # severities that hold a change under the default policy
+CANNOT_CONTINUE = r"no Anthropic credentials|credit balance|AuthenticationError|PermissionDeniedError"
 
 
 def flaw(name, what, element, edits, anchors, words, follow=False):
@@ -252,7 +256,7 @@ def summarise(rows: list) -> dict:
     quiet = [r for r in rows if r["kind"] == "harmless" and "error" not in r]
     found = [r for r in flaws if r["score"]["outcome"] == "found"]
     follow = [r for r in flaws if r["follow"]]
-    tokens = [r["trace"]["usage"]["input_tokens"] + r["trace"]["usage"]["output_tokens"] for r in flaws + quiet]
+    tokens = [sum(r["trace"]["usage"].values()) for r in flaws + quiet]   # cached input included
     return {
         "flawed_runs": len(flaws), "found": len(found),
         "found_and_would_hold": sum(1 for r in found if r["score"].get("would_hold")),
@@ -333,22 +337,38 @@ def main(argv=None) -> int:
         cases = [c for c in CASES if not a.only or c["name"] in a.only]
         if not cases:
             raise SystemExit("no case has that name. Names: " + ", ".join(c["name"] for c in CASES))
-        client, rows = ai._client(), []
+        client, rows, stopped = ai._client(), [], ""
+
+        def save():
+            result = {"tsumikai": __version__, "model": a.model, "effort": a.effort, "max_steps": a.max_steps,
+                      "date": str(dt.date.today()), "runs_per_case": a.runs, "cases": len(cases),
+                      "complete": not stopped and len(rows) == a.runs * len(cases), "stopped_because": stopped,
+                      "summary": summarise(rows), "rows": rows}
+            Path(a.out).write_text(json.dumps(result, indent=2) + "\n")
+            return result
+
         for n in range(a.runs):
             for case in cases:
                 row = run_case(case, Path(tmp) / f"run{n}", client=client, model=a.model, effort=a.effort,
                                max_steps=a.max_steps)
-                if "no Anthropic credentials" in row.get("error", ""):
-                    raise SystemExit("error: " + row["error"])
+                if re.search(CANNOT_CONTINUE, row.get("error", ""), re.I):
+                    # no credentials, no credit, no permission: every later case would fail the same way
+                    stopped = row["error"]
+                    break
                 rows.append({"run": n + 1, **row})
+                save()
                 print(f"  run {n + 1}  {case['kind']:8}  {case['name']:32}  "
                       + (f"ERROR {row['error']}" if "error" in row else
                          f"{row['score']['outcome']:11}  {row['trace']['steps']} step(s), "
                          f"{len(row['scenarios'])} scenario(s)"), flush=True)
-    result = {"tsumikai": __version__, "model": a.model, "effort": a.effort, "max_steps": a.max_steps,
-              "date": str(dt.date.today()), "runs_per_case": a.runs, "cases": len(cases),
-              "summary": summarise(rows), "rows": rows}
-    Path(a.out).write_text(json.dumps(result, indent=2) + "\n")
+            if stopped:
+                break
+        result = save()
+    if stopped:
+        print(f"\nStopped after {len(rows)} of {a.runs * len(cases)} run(s): {stopped}\n"
+              f"What was measured so far is in {a.out}.", file=sys.stderr)
+        if not rows:
+            return 1
     s = result["summary"]
     print(f"\nFlawed changes found: {s['found']} of {s['flawed_runs']} "
           f"({s['flaw_in_another_file_found']} of {s['flaw_in_another_file_runs']} where the flaw is in another file)"

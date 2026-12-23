@@ -10,7 +10,8 @@ Its output is a hypotheses file for `tsumikai check --hypotheses`. Hypotheses ca
 never raise red, because nothing here verifies them.
 
 Running this sends the source the agent reads to the Claude API. It only runs when you invoke
-`tsumikai hypothesize` yourself, and needs `pip install "tsumikai[ai]"` plus Anthropic credentials.
+`tsumikai hypothesize` yourself, and needs `pip install "tsumikai[ai]"` plus an Anthropic API key in
+`ANTHROPIC_API_KEY`.
 """
 from __future__ import annotations
 
@@ -287,7 +288,7 @@ def _client():
         import anthropic
     except ImportError:
         raise AIError('it needs the Anthropic SDK: pip install "tsumikai[ai]"')
-    return anthropic.Anthropic()  # credentials come from the environment or `ant auth login`
+    return anthropic.Anthropic()  # credentials: ANTHROPIC_API_KEY, or a sign-in with Anthropic's `ant` CLI
 
 
 def generate(result: dict, head, base=None, model: str = MODEL, client=None, max_steps: int = MAX_STEPS,
@@ -296,7 +297,8 @@ def generate(result: dict, head, base=None, model: str = MODEL, client=None, max
     ws = Workspace(head, base, exclude)
     prompt, ids = build_prompt(result, ws)
     trace = {"model": model, "steps": 0, "stopped": "nothing changed", "elements": ids, "tool_calls": ws.calls,
-             "files_read": {}, "recorded": 0, "rejected": 0, "usage": {"input_tokens": 0, "output_tokens": 0}}
+             "files_read": {}, "recorded": 0, "rejected": 0, "usage": {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+                       "output_tokens": 0}}
     out: list = []
     if not ids:
         return out, trace
@@ -314,8 +316,9 @@ def generate(result: dict, head, base=None, model: str = MODEL, client=None, max
         except Exception as e:
             if isinstance(e, TypeError) and "authentication" in str(e):
                 # the SDK reports missing credentials this way, on the first request
-                raise AIError("no Anthropic credentials were found. Run `ant auth login`, or set "
-                              "ANTHROPIC_API_KEY") from e
+                raise AIError("no Anthropic credentials were found. Set ANTHROPIC_API_KEY to an API key from "
+                              "the Claude Console, or sign in with Anthropic's `ant` CLI (`ant auth login`; "
+                              "this is not Apache Ant)") from e
             if type(e).__module__.split(".")[0] != "anthropic":
                 raise
             raise AIError(f"the Claude API request failed ({type(e).__name__}: {e})")

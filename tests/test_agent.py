@@ -227,7 +227,8 @@ def test_missing_credentials_are_reported_not_raised(change, tmp_path, capsys, m
     out = tmp_path / "h.json"
     assert main(["hypothesize", "--repo", str(head), "--base-dir", str(base), "--out", str(out),
                  "--today", "2026-06-01"]) == 3
-    assert not out.exists() and "ant auth login" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert not out.exists() and err.index("ANTHROPIC_API_KEY") < err.index("ant auth login")
 
 
 def test_no_changed_elements_means_no_api_call(change):
