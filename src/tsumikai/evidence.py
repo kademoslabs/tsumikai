@@ -47,7 +47,7 @@ def is_test(path: str) -> bool:
 
 def norm_target(target: str) -> str:
     target = " ".join(target.split())
-    return target if re.match(r"^(route|tf|workflow|invariant):", target) else "route:" + target
+    return target if re.match(r"^(route|tf|workflow|invariant|threat):", target) else "route:" + target
 
 
 def comment_bindings(path: str, text: str) -> list:

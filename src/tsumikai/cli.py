@@ -390,7 +390,7 @@ def cmd_doctor(a) -> int:
     print("\nEvidence")
     need = sorted({(t["control_id"], t["element_id"]) for t in r["threats"]
                    if (t["control_id"] in cfg.mandatory and t["element_id"].startswith("route:"))
-                   or t["element_id"].startswith("invariant:")})
+                   or t["element_id"].startswith(("invariant:", "threat:"))})
     bound = {(b["control"], b["target"]) for b in r["bindings"]}
     alts = {(t["control_id"], t["element_id"]): t["alternatives"] for t in r["threats"] if t["alternatives"]}
     missing = [(c, e) for c, e in need if not any((x, e) in bound for x in alts.get((c, e), [c]))]
@@ -431,7 +431,7 @@ def cmd_controls(a) -> int:
     if not c:
         print(f"`{a.id}` is not a control. Run `tsumikai controls` for the list.")
         return 1
-    how = (f"Defined in {DIR}/model.yaml. Counts only through a passing test bound to it on an invariant"
+    how = (f"Defined in {DIR}/model.yaml. Counts only through a passing test bound to it on an invariant or an accepted threat"
            if c.get("custom") else
            f"Recognised in code by the `{c.get('convention', 'n/a')}` convention in {DIR}/model.yaml")
     print(f"{a.id.upper()}  {c['name']}\n  STRIDE: {', '.join(c.get('stride') or []) or 'n/a'}   Weakness: {c.get('cwe', 'n/a')}"
@@ -479,6 +479,52 @@ def cmd_hypothesize(a) -> int:
         print(f"warning: the agent stopped early ({trace['stopped']}); its review may be incomplete. "
               "Raise --max-steps or narrow the change.", file=sys.stderr)
     print(f"Pass it to `tsumikai check --hypotheses {a.out}`.")
+    return 0
+
+
+def cmd_promote(a) -> int:
+    """Write a scenario a reviewer accepted into the model, as an accepted threat."""
+    from . import promote
+    path = os.path.join(a.repo, DIR, "model.yaml")
+    try:
+        scenarios = promote.load(a.hypotheses)
+        if a.pick is None:
+            if not scenarios:
+                print(f"{a.hypotheses} holds no scenarios.")
+                return 0
+            print(f"{len(scenarios)} scenario(s) in {a.hypotheses}:\n")
+            for n, h in enumerate(scenarios, 1):
+                print(f"  {n}. [{promote._text(h.get('severity') or 'medium', 10)}] {promote._text(h['title'], 120)}"
+                      f"\n     on {promote._text(h['element'], 120)}"
+                      + (f"\n     {promote._text(h['scenario'], 300)}" if h.get("scenario") else ""))
+            print("\nTo accept one: tsumikai promote " + a.hypotheses + " --pick N --control CTL-… --accepted-by WHO")
+            return 0
+        if not a.control or not a.accepted_by:
+            raise RunError("--pick needs --control (the control that answers the threat) and --accepted-by "
+                           "(who agreed it is real)")
+        if not 1 <= a.pick <= len(scenarios):
+            raise RunError(f"--pick {a.pick}: the file holds {len(scenarios)} scenario(s)")
+        if not os.path.isfile(path):
+            raise RunError(f"{path} does not exist. Run `tsumikai init` first")
+        today = dt.date.fromisoformat(a.today) if a.today else dt.date.today()
+        with open(path) as f:
+            text = f.read()
+        new, e = promote.promote(text, scenarios[a.pick - 1], a.control, a.accepted_by, today, a.id, a.severity)
+    except (RunError, yaml.YAMLError) as err:
+        print(f"error: {err}", file=sys.stderr)
+        return EXIT_ERROR
+    block = yaml.safe_dump([e], sort_keys=False, allow_unicode=True, width=100)
+    if a.dry_run:
+        print(f"Would add to {path}:\n\n{block}")
+        return 0
+    with open(path, "w") as f:
+        f.write(new)
+    print(f"added {e['id']} to {path}:\n\n{block}\n"
+          f"Next:\n"
+          f"  1. Write a test that attempts the scenario and asserts it is refused. Bind it to the threat:\n"
+          f"       pytest:  @pytest.mark.tsumikai(control=\"{e['control']}\", element=\"threat:{e['id']}\")\n"
+          f"       others:  a comment `tsumikai: verifies {e['control']} on threat:{e['id']}` above the test\n"
+          f"  2. Commit {DIR}/model.yaml. The threat takes effect once the model's owners have merged it.")
     return 0
 
 
@@ -638,6 +684,20 @@ def main(argv=None) -> int:
                    help="write what the agent did (tool calls, files read, token use; no file contents)")
     h.add_argument("--verbose", action="store_true", help="print each tool call as it happens")
     h.set_defaults(fn=cmd_hypothesize)
+
+    pr = sub.add_parser("promote", help="write a threat scenario a reviewer accepted into the model, so it is "
+                        "raised on every run and cleared by a test bound to it")
+    pr.add_argument("hypotheses", help="hypotheses file holding the scenario")
+    pr.add_argument("--pick", type=int, metavar="N", help="which scenario to accept (omit to list them)")
+    pr.add_argument("--control", metavar="CTL-ID", help="the control that answers the threat")
+    pr.add_argument("--accepted-by", metavar="WHO", help="the person or team who agreed the threat is real")
+    pr.add_argument("--id", metavar="ID", help="id for the threat (default: the next free THR-NNN)")
+    pr.add_argument("--severity", choices=["low", "medium", "high", "critical"],
+                    help="override the severity the scenario was proposed with")
+    pr.add_argument("--repo", default=".")
+    pr.add_argument("--today", default=None)
+    pr.add_argument("--dry-run", action="store_true", help="show the entry without writing it")
+    pr.set_defaults(fn=cmd_promote)
 
     i = sub.add_parser("init", help="scaffold .tsumikai/ (model, policy, exceptions)")
     i.add_argument("--repo", default=".")

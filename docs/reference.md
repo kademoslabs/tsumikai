@@ -27,6 +27,7 @@ Commands, exit codes, configuration, threat rules and the JSON output.
 | `tsumikai controls [ID] [--repo DIR]` | List the control catalogue, including controls the repository's model defines, or show one control. |
 | `tsumikai story [--control ID]…` | Print security acceptance criteria for story refinement. |
 | `tsumikai baseline [--repo DIR] [--junit FILE]…` | Write `.tsumikai/baseline.yaml` from today's open threats. |
+| `tsumikai promote FILE [--pick N --control CTL-ID --accepted-by WHO] [--id ID] [--severity LEVEL] [--dry-run] [--repo DIR]` | Write a scenario from a hypotheses file into the model as an accepted threat. Without `--pick`, list the scenarios. Edits `.tsumikai/model.yaml` in the working tree only. [Details](model.md#accepted-threats) |
 | `tsumikai init [--repo DIR]` | Scaffold `.tsumikai/`. Keeps files that exist. |
 | `tsumikai hypothesize [--out FILE] [--trace FILE] [--max-steps N] [--exclude GLOB] [--effort LEVEL] [--model ID] [--verbose]` | Optional. An agent reads the repository with read-only tools and proposes scenarios the rules may have missed. Sends the source it reads to the Claude API. [Details](agents.md#the-built-in-scenario-agent) |
 
@@ -176,6 +177,7 @@ For each route the report lists every category, either as a threat or with the r
 
 | Rule | Raised when |
 |---|---|
+| `TM-ACCEPTED` | An accepted threat in the model (`threats:`) has no passing test bound to it, or its bound test failed. |
 | `TM-INVARIANT/<control>` | A model invariant has no passing test bound to it for that control. |
 | `TM-INVARIANT/any_of(<controls>)` | A composed requirement on an invariant is not met: none of the alternatives has a passing bound test, or one of them has a failing test. Nested groups appear the same way, for example `any_of(CTL-A,all_of(CTL-B,CTL-C))`. |
 | `SHARED-CONTROL-CHANGED` | The implementation of a function the model names as a control marker changed, and routes that rely on it lack a passing bound test. |
@@ -229,8 +231,9 @@ Written by `--json FILE` or `--format json`. `schema_version` is `2`.
 | `evidence_inputs` | The JUnit, plan, SARIF, manifest and hypotheses files and attestations supplied. |
 | `provenance` | `mode`, `provider` (who confirmed, or `null`), `evidence[]` (per file: `file`, `kind`, `state`, `reason`, `manifest`, `repository`, `workflow`, `job`, `run_id`, `run_attempt`, `digest`, `observed_by`) and `manifests[]` (`path`, `state`, `reason`). States are listed in [Evidence provenance](provenance.md#the-states). |
 | `hypotheses` | `required` (policy), `file`, `provenance` (the file's state, or `null`), `proposed_by` (what the scenarios say about their author; not checked), `satisfied` (the file's origin is verified). |
+| `accepted_threats[]` | Threats under `threats:` in the model: `id`, `element`, `title`, `control`, `accepted_by`, `status`. |
 | `gate_items[]` | Each reason for amber or red: `level` (`block` or `review`), `fingerprint`, `control`, `rule`, `element`, `title`, `reason`, `clears`. |
-| `impact` | For a change review: `files_changed`, `routes_added`, `routes_changed_directly`, `routes_affected_indirectly` (each with `via`, the changed functions it reaches), `routes_removed`, `other_elements_changed`, `invariants_affected`, and the `controls_*` counts. `null` in a full review. |
+| `impact` | For a change review: `files_changed`, `routes_added`, `routes_changed_directly`, `routes_affected_indirectly` (each with `via`, the changed functions it reaches), `routes_removed`, `other_elements_changed`, `invariants_affected`, `accepted_threats_affected`, and the `controls_*` counts. `null` in a full review. |
 | `architecture` | When components, flows or boundaries are declared: counts, `direct_components`, `upstream_components`, `downstream_components`, `indirect_components` (with `direction`, `hops` and `via`), `flows_affected`, added/removed/changed `flows_*` and `components_*`, `flows_detached` (still declared, endpoint component gone), `declared` (the graph itself: `components`, `flows` with `crosses`, `boundaries`), `boundaries_*` and `boundaries_crossed`, `invariants`, `controls_to_reassess`, `unresolved_assumptions`, `cycles`, `unmapped_files`. Also present as `impact.architecture` for a change review. |
 | `untracked[]` | Untracked files in the working tree that tsumikai would read and did not evaluate. Empty when the head is a git ref. |
 | `capabilities[]` | What was recognised in the whole repository: `component`, `state` (`supported`, `partial`, `inventory_only`, `unsupported`, `unknown`, `excluded`), `reason`. |

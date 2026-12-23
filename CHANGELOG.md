@@ -8,10 +8,23 @@ release may change a decision or an output format, and the entry will say so.
 ## [0.6.0] - 2026-12-23
 
 Threat scenarios record who proposed them, and policy can require that they come from an approved,
-independent job. `tsumikai hypothesize` is now an agent that reads the repository. Decisions change
-only for a policy that sets `evidence.hypotheses.required`.
+independent job. `tsumikai hypothesize` is now an agent that reads the repository. A scenario a
+reviewer accepts can be promoted into the model. Decisions change only for a policy that sets
+`evidence.hypotheses.required`, or a model that lists `threats`.
 
 ### Added
+
+- **Accepted threats.** The model has a `threats:` section for scenarios a reviewer agreed are real.
+  Each names an element, a control and who accepted it. It is raised on every run (`TM-ACCEPTED`),
+  cleared by a passing test bound to the control on the threat itself (`element="threat:THR-001"`),
+  and turns the result red when that test fails. Without a test it holds a change that touches its
+  element, and is otherwise listed as existing debt.
+- **`tsumikai promote`** writes a scenario from a hypotheses file into `threats:`. It needs
+  `--control` and `--accepted-by`, edits only `.tsumikai/model.yaml` in the working tree, and keeps
+  the rest of the file as it was. The entry takes effect once the model change is merged.
+- A hypothesis with the same element and title as an accepted threat is not raised again. The agent
+  is told which threats are already accepted.
+- The JSON decision has `accepted_threats`, and `impact.accepted_threats_affected`.
 
 - **`tsumikai hypothesize` is an agent.** It starts from the changed elements, then lists, reads and
   searches files in the revision under review to follow the code, and can compare with the code
