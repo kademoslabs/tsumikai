@@ -16,7 +16,7 @@ fixture, not a complete service.
 | `handlers/health.go` | Public health handler. |
 | `routes/routes_test.go` | Checks the effective route inventory and middleware boundaries. |
 
-The module declares Go 1.22 and was verified with Go 1.22.12.
+The module declares Go 1.23, which chi v5.3.0 requires, and was verified with Go 1.27.5.
 
 ## Build and test
 
