@@ -60,8 +60,13 @@ still unproven.
 One principle sits behind every rule: **the gate only claims what its evidence supports.** A confirmed
 problem can fail a build. Missing evidence asks for review. Nothing it cannot read is silently passed.
 
+It has been tested on six deliberately vulnerable open-source applications. On the three it had never
+seen, it stopped 9 of 16 flawed changes on the first run and missed 7. The misses, the false alarms and
+what was fixed afterwards are all in the [benchmark](benchmark/README.md).
+
 ## Contents
 
+- [How it differs from a scanner](#how-it-differs-from-a-scanner)
 - [What it does](#what-it-does)
 - [What the result means](#what-the-result-means)
 - [Install](#install)
@@ -76,6 +81,26 @@ problem can fail a build. Missing evidence asks for review. Nothing it cannot re
 - [Contributing](#contributing)
 - [Security](#security)
 - [License](#license)
+
+## How it differs from a scanner
+
+If you already run Semgrep, CodeQL or a similar scanner, keep running it. tsumikai does a different
+job, and the two work together.
+
+A scanner looks for code that is wrong: an injection, an unsafe call, a known bad pattern. tsumikai
+looks for a protection that is missing. When a change adds an endpoint with no tenant check, no line
+of that code is wrong, so there is nothing for a scanner to match. What is wrong is what is not there.
+
+| | A code scanner | tsumikai |
+|---|---|---|
+| Asks | Is there a known flaw in this code? | Which protections does this change need, and is there proof they work? |
+| Works from | Patterns and data flow in the code | Your team's own model: your login, permission and tenant checks, and which routes need them |
+| Counts as proof | No finding | A passing test tied to the control, on the revision under review |
+| When it cannot tell | Usually reports nothing | Asks for review, and says what would settle it |
+| Finds injection, cross-site scripting and similar | Yes | No |
+
+tsumikai reads scanner results too. Give it a SARIF file and a finding on the revision under review
+joins the same decision, as something to triage. [Details](docs/evidence.md#scanner-findings)
 
 ## What it does
 
