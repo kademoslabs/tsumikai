@@ -196,6 +196,70 @@ defects, each with a test. Finding them was the reason to run this.
   version being reviewed.
 - **It is open source** (GPL-3.0), so every claim above can be checked.
 
+## The same changes through two scanners
+
+People ask why they would run tsumikai when they already run a code scanner. So we gave the identical
+changes from the first test to Semgrep and CodeQL and recorded what each reported that was new.
+
+This is not a ranking. The cases are access-control flaws, which is the job tsumikai was built for and
+not the job a scanner's standard rules are built for. The point is to show, on the same inputs, which
+kind of tool answers which kind of question.
+
+**How it was run.** For each case, each scanner read the copy before the change and the copy after it,
+with the rule pack it ships as its standard security set:
+
+- Semgrep 1.166.0 with `p/default`.
+- CodeQL 2.27.7 with its `security-extended` suite, which includes everything GitHub code scanning
+  runs by default and more.
+
+A finding counts as new when the scanner reports it after the change and not before. That is what a
+scanner in CI raises on a pull request. The script is [`scanner_comparison.py`](scanner_comparison.py)
+and every finding is in [`scanner-results.json`](scanner-results.json). The 13 flawed changes are the
+12 in the table above and the thirteenth case the script contains.
+
+| | tsumikai 0.5.1 | Semgrep | CodeQL |
+|---|---:|---:|---:|
+| Flawed changes with something new reported | 13 of 13 | 0 of 13 | 1 of 13 |
+| … where what was reported is about the flaw | 13 of 13 | 0 of 13 | 0 of 13 |
+| Harmless changes with something new reported | 2 of 10 | 0 of 10 | 0 of 10 |
+
+**The one CodeQL result.** On the change that removes the login check from product reviews, CodeQL
+reports "missing rate limiting" on that route. It reported the same thing on the same route before
+the change. It appears again only because the change rewrote the line. It says nothing about the
+login check.
+
+**The two tsumikai results on harmless changes** are the ones described under
+[What that costs](#what-that-costs): edits to a handler that serves one customer's records, held
+until a test proves the ownership check. They are held on purpose, and they are still two harmless
+changes a developer has to deal with. Neither scanner held anything harmless.
+
+**What the scanners found that tsumikai did not.** Plenty, in the applications as a whole:
+
+| Application | Semgrep findings | CodeQL findings | Examples tsumikai has no rule for |
+|---|---:|---:|---|
+| Juice Shop | 70 | 93 | SQL injection, path injection, stack traces sent to the user |
+| NodeGoat | 35 | 17 | Code injection, SQL injection, request forgery |
+| VAmPI | 8 | 3 | A hard-coded secret key, slow regular expressions |
+
+Those findings were the same before and after every change here, so they do not show in the first
+table. The counts are everything each scanner reported, including findings in build and deployment
+files. The examples are real problems of a kind tsumikai does not look for at all.
+
+**What this shows, and what it does not.**
+
+- A scanner's standard rules look for code that is wrong. In these 13 changes a check was removed or
+  left out, and the code that remained was not wrong by any rule, so there was nothing to report.
+- tsumikai was told which checks each application uses and which routes need them. The scanners were
+  told nothing. That is the difference in kind, and it is also an advantage we gave tsumikai.
+- Both scanners can be given custom rules. Someone could write a Semgrep rule for "this route has no
+  login check" for their own codebase. We ran the standard packs because that is what most teams run.
+- We chose these cases to test tsumikai. A set of injection flaws would give the opposite table.
+- Run both. The scanners and tsumikai did not overlap on a single finding here.
+
+Each Semgrep scan of Juice Shop took about 30 seconds and each CodeQL analysis about 35, with
+CodeQL using 20 threads. tsumikai took under 0.7 seconds per decision. It reads far less of the code, which
+is why.
+
 ## A third test, for the optional agent
 
 The two tests above measure the rules. Version 0.6.0 adds an optional agent, `tsumikai hypothesize`,
@@ -325,6 +389,9 @@ The script downloads the three applications at fixed versions, builds each pair 
 line per case. `python tsumikai/benchmark/held_out.py` runs the held-out test the same way. Both need git
 and network access. Nothing from the three applications is executed;
 tsumikai only reads their files. Results from our run are in [`results.json`](results.json).
+
+`python tsumikai/benchmark/scanner_comparison.py --codeql /path/to/codeql` repeats the scanner
+comparison. It needs `semgrep` and the CodeQL CLI, and takes about 20 minutes.
 
 ## Help us test it
 
