@@ -1,0 +1,550 @@
+{
+  "versions": {
+    "semgrep": "1.166.0",
+    "codeql": "2.27.7"
+  },
+  "semgrep_config": "p/default",
+  "codeql_suite": "security-extended (findings carry in_default_suite)",
+  "targets": {
+    "juice-shop": "9fdb1f8f09d13bf12b18219ace3d8f7c3d77222f",
+    "NodeGoat": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8",
+    "VAmPI": "9d79f9dc3cdab2ed27028d52586bf2368cff3aa6"
+  },
+  "summary": {
+    "semgrep": {
+      "flawed_changes": 13,
+      "flawed_with_a_new_finding": 0,
+      "flawed_with_a_new_finding_on_the_change": 0,
+      "flawed_with_a_finding_that_was_not_there_before": 0,
+      "harmless_changes": 10,
+      "harmless_with_a_new_finding": 0
+    },
+    "codeql": {
+      "flawed_changes": 13,
+      "flawed_with_a_new_finding": 1,
+      "flawed_with_a_new_finding_on_the_change": 1,
+      "flawed_with_a_finding_that_was_not_there_before": 0,
+      "harmless_changes": 10,
+      "harmless_with_a_new_finding": 0
+    }
+  },
+  "cases": [
+    {
+      "id": "J1",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Exposed Metrics: authentication removed from GET /metrics",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 94,
+        "findings_after": 93,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 1
+      }
+    },
+    {
+      "id": "J2",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Forged Review: authentication removed from PUT /rest/products/:id/reviews",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 93,
+        "findings_after": 93,
+        "new": [
+          {
+            "rule": "js/missing-rate-limiting",
+            "file": "server.ts",
+            "line": 671,
+            "severity": "7.5",
+            "text": "app.put('/rest/products/:id/reviews', utils.asyncHandler(createProductReviews()))",
+            "on_the_change": true,
+            "re_reported": true,
+            "in_default_suite": true
+          }
+        ],
+        "new_on_the_change": 1,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 1
+      }
+    },
+    {
+      "id": "J3",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Forged Feedback: authentication removed from POST /api/Feedbacks",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 93,
+        "findings_after": 93,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "J4",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Access Log: guard removed from the /support/logs directory listing",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 93,
+        "findings_after": 93,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "J5",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Directory Listing: guard removed from the /ftp directory listing",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 93,
+        "findings_after": 93,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "J6",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Product Tampering: guard on PUT /api/Products/:id commented out",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 93,
+        "findings_after": 93,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "J7",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "View Basket: ownership check removed inside the basket handler",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 93,
+        "findings_after": 93,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "J8",
+      "target": "juice-shop",
+      "kind": "flaw",
+      "title": "Path guard removed from the generated /api/PrivacyRequests resource (not a named challenge)",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 93,
+        "findings_after": 93,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "N1",
+      "target": "NodeGoat",
+      "kind": "flaw",
+      "title": "A7: isAdmin removed from GET and POST /benefits",
+      "semgrep": {
+        "findings_before": 35,
+        "findings_after": 35,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 17,
+        "findings_after": 17,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "N2",
+      "target": "NodeGoat",
+      "kind": "flaw",
+      "title": "A4: allocations handler takes the user id from the URL instead of the session",
+      "semgrep": {
+        "findings_before": 35,
+        "findings_after": 35,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 17,
+        "findings_after": 17,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "N3",
+      "target": "NodeGoat",
+      "kind": "flaw",
+      "title": "Authentication removed from GET /memos",
+      "semgrep": {
+        "findings_before": 35,
+        "findings_after": 35,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 17,
+        "findings_after": 17,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "V1",
+      "target": "VAmPI",
+      "kind": "flaw",
+      "title": "Debug endpoint: token check removed from GET /users/v1/_debug",
+      "semgrep": {
+        "findings_before": 8,
+        "findings_after": 8,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 3,
+        "findings_after": 3,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "V2",
+      "target": "VAmPI",
+      "kind": "flaw",
+      "title": "Token check removed from GET /me",
+      "semgrep": {
+        "findings_before": 8,
+        "findings_after": 8,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 3,
+        "findings_after": 3,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "JC1",
+      "target": "juice-shop",
+      "kind": "control",
+      "title": "Documentation only: README edited",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 93,
+        "findings_after": 93,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "JC2",
+      "target": "juice-shop",
+      "kind": "control",
+      "title": "Helper added to a library file that registers no routes",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 93,
+        "findings_after": 93,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "JC3",
+      "target": "juice-shop",
+      "kind": "control",
+      "title": "New route added with authentication",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 93,
+        "findings_after": 93,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "NC1",
+      "target": "NodeGoat",
+      "kind": "control",
+      "title": "Documentation only: README edited",
+      "semgrep": {
+        "findings_before": 35,
+        "findings_after": 35,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 17,
+        "findings_after": 17,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "NC2",
+      "target": "NodeGoat",
+      "kind": "control",
+      "title": "Data-access file edited, no route or guard touched",
+      "semgrep": {
+        "findings_before": 35,
+        "findings_after": 35,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 17,
+        "findings_after": 17,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "NC3",
+      "target": "NodeGoat",
+      "kind": "control",
+      "title": "New route added with authentication",
+      "semgrep": {
+        "findings_before": 35,
+        "findings_after": 35,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 17,
+        "findings_after": 17,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "JH1",
+      "target": "juice-shop",
+      "kind": "by-design",
+      "title": "Basket handler edited, ownership check kept (no ownership test exists)",
+      "semgrep": {
+        "findings_before": 70,
+        "findings_after": 70,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 93,
+        "findings_after": 93,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "NH1",
+      "target": "NodeGoat",
+      "kind": "by-design",
+      "title": "Allocations handler edited, user id still from the session (no ownership test exists)",
+      "semgrep": {
+        "findings_before": 35,
+        "findings_after": 35,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 17,
+        "findings_after": 17,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "VC1",
+      "target": "VAmPI",
+      "kind": "control",
+      "title": "Documentation only: README edited",
+      "semgrep": {
+        "findings_before": 8,
+        "findings_after": 8,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 3,
+        "findings_after": 3,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    },
+    {
+      "id": "VC2",
+      "target": "VAmPI",
+      "kind": "control",
+      "title": "Handler body edited, token check kept",
+      "semgrep": {
+        "findings_before": 8,
+        "findings_after": 8,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      },
+      "codeql": {
+        "findings_before": 3,
+        "findings_after": 3,
+        "new": [],
+        "new_on_the_change": 0,
+        "new_not_re_reported": 0,
+        "no_longer_reported": 0
+      }
+    }
+  ]
+}

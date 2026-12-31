@@ -99,6 +99,10 @@ of that code is wrong, so there is nothing for a scanner to match. What is wrong
 | When it cannot tell | Usually reports nothing | Asks for review, and says what would settle it |
 | Finds injection, cross-site scripting and similar | Yes | No |
 
+We ran the same 13 flawed changes through Semgrep and CodeQL with their standard rules. Neither
+reported the missing check in any of them, and both found injection flaws in the same applications
+that tsumikai has no rule for. [The comparison](benchmark/README.md#the-same-changes-through-two-scanners)
+
 tsumikai reads scanner results too. Give it a SARIF file and a finding on the revision under review
 joins the same decision, as something to triage. [Details](docs/evidence.md#scanner-findings)
 
